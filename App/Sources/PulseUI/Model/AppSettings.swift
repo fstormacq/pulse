@@ -359,14 +359,16 @@ public struct MenuBarConfiguration: Equatable, Sendable {
 /// when the visible text changes. macOS redraws every status item replica (per
 /// display and appearance) on each change.
 public struct MenuBarState: Equatable, Sendable {
-    public static let temperatureDeadband = 0.75
-    public static let rpmDeadband = 25.0
-    public static let percentDeadband = 1.0
-    public static let powerDeadband = 0.5
-    /// Memory moves slowly, so its readings follow the displayed digit rather than a
-    /// fixed deadband: the menu bar never lags the popover by a whole step.
-    public static let gigabyteMargin = 0.02 * MemoryStatus.gigabyte
+    /// Rounded readings (degrees, percents, gigabytes) follow the digit on screen,
+    /// with a small hysteresis at the rounding edge (see `settle`): the menu bar
+    /// shows what the popover shows instead of lagging it by a whole step.
+    public static let degreeMargin = 0.25
     public static let percentMargin = 0.25
+    public static let gigabyteMargin = 0.02 * MemoryStatus.gigabyte
+    /// RPM and watts are shown unrounded and change every sample: a deadband keeps
+    /// the menu bar from redrawing each second (the popover shows no watts).
+    public static let rpmDeadband = 25.0
+    public static let powerDeadband = 0.5
 
     public var cpuAverage: Double?
     public var cpuMaximum: Double?
@@ -397,12 +399,12 @@ public struct MenuBarState: Equatable, Sendable {
         latched: Bool
     ) -> MenuBarState {
         var next = self
-        next.cpuAverage = Self.damp(cpuAverage, cpu?.averageCelsius, Self.temperatureDeadband)
-        next.cpuMaximum = Self.damp(cpuMaximum, cpu?.maximumCelsius, Self.temperatureDeadband)
-        next.gpuAverage = Self.damp(gpuAverage, gpu?.averageCelsius, Self.temperatureDeadband)
-        next.gpuMaximum = Self.damp(gpuMaximum, gpu?.maximumCelsius, Self.temperatureDeadband)
+        next.cpuAverage = Self.settle(cpuAverage, cpu?.averageCelsius, step: 1, margin: Self.degreeMargin)
+        next.cpuMaximum = Self.settle(cpuMaximum, cpu?.maximumCelsius, step: 1, margin: Self.degreeMargin)
+        next.gpuAverage = Self.settle(gpuAverage, gpu?.averageCelsius, step: 1, margin: Self.degreeMargin)
+        next.gpuMaximum = Self.settle(gpuMaximum, gpu?.maximumCelsius, step: 1, margin: Self.degreeMargin)
         next.fanRPM = Self.damp(fanRPM, fan?.actualRPM, Self.rpmDeadband)
-        next.fanPercent = Self.damp(fanPercent, fan.flatMap(PulseStore.percent), Self.percentDeadband)
+        next.fanPercent = Self.settle(fanPercent, fan.flatMap(PulseStore.percent), step: 1, margin: Self.percentMargin)
         next.powerWatts = Self.damp(self.powerWatts, powerWatts, Self.powerDeadband)
         next.memoryPercent = Self.settle(memoryPercent, memory?.usedPercent, step: 1, margin: Self.percentMargin)
         next.memoryUsedBytes = Self.settleGigabytes(memoryUsedBytes, memory?.usedBytes)

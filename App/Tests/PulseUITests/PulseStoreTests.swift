@@ -150,11 +150,38 @@ struct MenuBarStateTests {
 
     @Test func smallFluctuationsDoNotChangeTheState() {
         let first = MenuBarState().updated(cpu: cpu(55.2, 70), gpu: gpu(40), fan: fan(1450), powerWatts: 6.2, curveActive: true, latched: false)
-        let jitter = first.updated(cpu: cpu(55.8, 70.5), gpu: gpu(40.6), fan: fan(1462), powerWatts: 6.5, curveActive: true, latched: false)
+        // 55.6 °C rounds to 56 but sits within the margin of the edge: no flip back and forth.
+        let jitter = first.updated(cpu: cpu(55.6, 70.5), gpu: gpu(40.6), fan: fan(1462), powerWatts: 6.5, curveActive: true, latched: false)
         #expect(jitter == first, "jitter inside the deadbands must not redraw the menu bar")
         let moved = first.updated(cpu: cpu(56.1, 70), gpu: gpu(40), fan: fan(1450), powerWatts: 6.2, curveActive: true, latched: false)
         #expect(moved != first)
         #expect(moved.cpuAverage == 56.1)
+    }
+
+    @Test func roundedReadingsMatchAFreshReading() {
+        // Shown at 55.4 (55°), the CPU reaches 56.0: the popover says 56°, so must the menu bar.
+        let first = MenuBarState().updated(cpu: cpu(55.4, 70), fan: nil, curveActive: false, latched: false)
+        let warmer = first.updated(cpu: cpu(56.0, 70), fan: nil, curveActive: false, latched: false)
+        let cpuOnly = MenuBarConfiguration(items: [.cpu])
+        #expect(warmer.entries(cpuOnly).map(\.value) == ["56°"])
+        // Back to 55.6 (rounds to 56): still 56°, and 55.2 brings 55° back.
+        let edge = warmer.updated(cpu: cpu(55.6, 70), fan: nil, curveActive: false, latched: false)
+        #expect(edge.entries(cpuOnly).map(\.value) == ["56°"])
+        let cooler = edge.updated(cpu: cpu(55.2, 70), fan: nil, curveActive: false, latched: false)
+        #expect(cooler.entries(cpuOnly).map(\.value) == ["55°"])
+    }
+
+    @Test func memoryUsedAndFreeMatchAFreshReading() {
+        let used = MenuBarConfiguration(readings: [MenuBarReading(.memory, .used)])
+        let free = MenuBarConfiguration(readings: [MenuBarReading(.memory, .free)])
+        var state = MenuBarState()
+        for value in [10.36, 10.47, 10.38, 10.29, 10.52, 10.44] {
+            state = state.updated(cpu: nil, fan: nil, memory: memory(used: value * gb, total: 16 * gb, swap: 0),
+                                  curveActive: false, latched: false)
+            // Never a whole step behind: at most one digit off, and only within 20 MB of an edge.
+            #expect(abs(Double(state.entries(used)[0].value.dropLast())! - value) <= 0.05 + 0.02 + 1e-9)
+            #expect(abs(Double(state.entries(free)[0].value.dropLast())! - (16 - value)) <= 0.05 + 0.02 + 1e-9)
+        }
     }
 
     @Test func entriesFollowItemsMetricAndUnit() {
