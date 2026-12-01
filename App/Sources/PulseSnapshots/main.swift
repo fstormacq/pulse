@@ -83,8 +83,8 @@ func main() async {
         ("stacked-noicon", MenuBarConfiguration(icon: .none, layout: .stacked, items: [.cpu, .gpu])),
         ("heartbeat-stacked", MenuBarConfiguration(icon: .heartbeat, layout: .stacked, items: [.cpu, .fan])),
         ("fan-inline", MenuBarConfiguration(icon: .fan, layout: .inline, items: [.cpu, .fan])),
-        ("pulse-only", MenuBarConfiguration(icon: .pulse, showsReadings: false)),
-        ("heartbeat-only", MenuBarConfiguration(icon: .heartbeat, showsReadings: false)),
+        ("pulse-only", MenuBarConfiguration(icon: .pulse, items: [])),
+        ("heartbeat-only", MenuBarConfiguration(icon: .heartbeat, items: [])),
         ("inline-cpu-fan", MenuBarConfiguration(layout: .inline, items: [.cpu, .fan])),
         ("stacked-mono", MenuBarConfiguration(monochrome: true, layout: .stacked, items: [.cpu, .fan]))
     ]

@@ -72,7 +72,6 @@ struct GeneralSettings: View {
     @AppStorage(SettingsKey.menuBarIcon) private var icon: MenuBarIcon = .pulse
     @AppStorage(SettingsKey.menuBarHeartbeat) private var heartbeat: HeartbeatMode = .whenWarm
     @AppStorage(SettingsKey.menuBarMonochrome) private var monochrome = false
-    @AppStorage(SettingsKey.menuBarShowsReadings) private var showsReadings = true
     @AppStorage(SettingsKey.menuBarLayout) private var layout: MenuBarLayout = .stacked
     @AppStorage(SettingsKey.menuBarItems) private var itemsText = MenuBarConfiguration.encodeItems(MenuBarConfiguration.defaultItems)
     @AppStorage(SettingsKey.temperatureMetric) private var metric: TemperatureMetric = .cpuAverage
@@ -81,9 +80,17 @@ struct GeneralSettings: View {
     @State private var launchAtLogin = ServiceInstaller.launchesAtLogin
     @State private var loginError: String?
 
+    private var items: [MenuBarItem] { MenuBarConfiguration.decodeItems(itemsText) }
+
     private var configuration: MenuBarConfiguration {
-        MenuBarConfiguration(icon: icon, heartbeat: heartbeat, monochrome: monochrome, showsReadings: showsReadings, layout: layout,
-                             items: MenuBarConfiguration.decodeItems(itemsText), metric: metric, unit: unit)
+        MenuBarConfiguration(icon: icon, heartbeat: heartbeat, monochrome: monochrome, layout: layout,
+                             items: items, metric: metric, unit: unit)
+    }
+
+    /// Readings this Mac can show: no fan on a fanless MacBook Air.
+    private var offeredItems: [MenuBarItem] {
+        let fanless = store.telemetry != nil && store.fans.isEmpty
+        return MenuBarItem.allCases.filter { !(fanless && $0 == .fan) }
     }
 
     private var heartbeatHelp: String {
@@ -98,9 +105,9 @@ struct GeneralSettings: View {
 
     private func binding(for item: MenuBarItem) -> Binding<Bool> {
         Binding {
-            MenuBarConfiguration.decodeItems(itemsText).contains(item)
+            items.contains(item)
         } set: { enabled in
-            var items = MenuBarConfiguration.decodeItems(itemsText)
+            var items = items
             if enabled { items.append(item) } else { items.removeAll { $0 == item } }
             itemsText = MenuBarConfiguration.encodeItems(items)
         }
@@ -108,10 +115,37 @@ struct GeneralSettings: View {
 
     var body: some View {
         Form {
-            Section {
+            // What the menu bar shows, top to bottom: the preview, the readings
+            // (and only the options of the readings that are on), then the icon.
+            Section("Menu bar") {
                 MenuBarPreview(state: store.menuBar, configuration: configuration)
-            }
-            Section("Icon") {
+                LabeledContent("Show") {
+                    HStack(spacing: 6) {
+                        ForEach(offeredItems) { item in
+                            Toggle(item.chipTitle, isOn: binding(for: item))
+                                .toggleStyle(.button)
+                                .help(item.title)
+                        }
+                    }
+                }
+                if !items.isEmpty {
+                    Picker("Layout", selection: $layout) {
+                        ForEach(MenuBarLayout.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                }
+                if items.contains(where: \.isTemperature) {
+                    Picker("Temperature", selection: $metric) {
+                        ForEach(TemperatureMetric.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                }
+                if items.contains(.fan), offeredItems.contains(.fan) {
+                    Picker("Fan speed", selection: $unit) {
+                        ForEach(FanSpeedUnit.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                }
                 Picker("Icon", selection: $icon) {
                     ForEach(MenuBarIcon.allCases) { Text($0.title).tag($0) }
                 }
@@ -119,38 +153,17 @@ struct GeneralSettings: View {
                     Toggle("Monochrome", isOn: $monochrome)
                 }
                 if icon.canAnimate {
-                    Picker("Heartbeat", selection: $heartbeat) {
+                    Picker(selection: $heartbeat) {
                         ForEach(HeartbeatMode.allCases) { Text($0.title).tag($0) }
-                    }
-                    Text(heartbeatHelp)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            Section("Readings") {
-                Toggle("Show readings", isOn: $showsReadings)
-                if showsReadings {
-                    Picker("Layout", selection: $layout) {
-                        ForEach(MenuBarLayout.allCases) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    ForEach(MenuBarItem.allCases) { item in
-                        Toggle(item.title, isOn: binding(for: item))
-                    }
-                    Picker("Temperature", selection: $metric) {
-                        ForEach(TemperatureMetric.allCases) { Text($0.title).tag($0) }
-                    }
-                    Picker("Fan speed", selection: $unit) {
-                        ForEach(FanSpeedUnit.allCases) { Text($0.title).tag($0) }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("Heartbeat")
+                            InfoButton("Heartbeat", heartbeatHelp)
+                        }
                     }
                 }
             }
-            SamplingSettings(store: store)
             Section {
-                Toggle(isOn: $safetyNotifications) {
-                    Text("Notify when the temperature limit is reached")
-                    Text("If a sensor stays above the safety limit, Pulse hands the fans back to macOS and tells you; another notification follows once it cools down.")
-                }
                 Toggle("Open Pulse at login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, enabled in
                         do {
@@ -164,7 +177,12 @@ struct GeneralSettings: View {
                 if let loginError {
                     Text(loginError).font(.caption).foregroundStyle(.red)
                 }
+                Toggle(isOn: $safetyNotifications) {
+                    Text("Notify when the temperature limit is reached")
+                    Text("Pulse then hands the fans back to macOS, and tells you again once it cools down.")
+                }
             }
+            SamplingSettings(store: store)
         }
         .formStyle(.grouped)
     }
