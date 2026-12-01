@@ -216,10 +216,22 @@ struct MenuBarStateTests {
         #expect(state.inlineText(MenuBarConfiguration(layout: .inline, items: [.cpu, .memory])) == "50°  RAM 94%")
     }
 
-    @Test func gigabytesKeepOneDecimalBelowTen() {
+    @Test func eachReadingHasItsOwnFormat() {
+        let state = MenuBarState().updated(cpu: cpu(55.4, 71.6), fan: fan(2950), memory: memory(used: 11.5 * gb, total: 16 * gb, swap: 0),
+                                           curveActive: true, latched: false)
+        let configuration = MenuBarConfiguration(readings: [MenuBarReading(.memory, .used), MenuBarReading(.fan, .percent),
+                                                            MenuBarReading(.cpu, .hottest)])
+        #expect(state.entries(configuration).map(\.value) == ["11.5G", "50%", "72°"])
+        #expect(state.entries(configuration).map(\.label) == ["RAM", "FAN", "CPU"])
+        let free = MenuBarConfiguration(layout: .inline, readings: [MenuBarReading(.cpu), MenuBarReading(.memory, .free)])
+        #expect(state.inlineText(free) == "55°  FREE 4.5G", "free memory must not read as used")
+    }
+
+    @Test func gigabytesKeepOneDecimalBelowAHundred() {
         #expect(Format.gigabytes(0) == "0.0G")
-        #expect(Format.gigabytes(9.4 * gb) == "9.4G")
-        #expect(Format.gigabytes(12.6 * gb) == "13G")
+        #expect(Format.gigabytes(12.6 * gb) == "12.6G")
+        #expect(Format.gigabytes(127.6 * gb) == "128G")
+        #expect(Format.gigabytes(16 * gb, unit: " GB", decimals: 0) == "16 GB")
         #expect(Format.gigabytes(nil) == "–")
     }
 
@@ -283,6 +295,37 @@ struct MenuBarConfigurationTests {
         MenuBarConfiguration.migrateLegacySettings(in: shown)
         #expect(MenuBarConfiguration.load(from: shown).items == [.cpu, .gpu])
         #expect(shown.object(forKey: SettingsKey.menuBarShowsReadings) == nil)
+    }
+
+    @Test func readingsKeepTheirOrderAndFormat() {
+        let readings = MenuBarConfiguration.decodeReadings("memory:free,cpu:hottest,fan,power:percent,cpu:average,bogus,swap")
+        #expect(readings.map(\.item) == [.memory, .cpu, .fan, .power, .swap], "user order kept; repeats and unknown items dropped")
+        #expect(readings.map(\.format) == [.free, .hottest, .rpm, .used, .used], "a missing or foreign format falls back to the default")
+        #expect(MenuBarConfiguration.encodeReadings(readings) == "memory:free,cpu:hottest,fan:rpm,power,swap")
+        #expect(MenuBarConfiguration.decodeReadings("").isEmpty)
+        #expect(MenuBarReading(.gpu, .free).format == .average)
+    }
+
+    @Test func legacySettingsMigrateToTheSameReadings() {
+        let defaults = UserDefaults(suiteName: "pulse-tests-\(UUID())")!
+        defaults.set("fan,gpu,memory", forKey: SettingsKey.menuBarItems)
+        defaults.set(TemperatureMetric.cpuMaximum.rawValue, forKey: SettingsKey.temperatureMetric)
+        defaults.set(FanSpeedUnit.percent.rawValue, forKey: SettingsKey.fanSpeedUnit)
+        let before = MenuBarConfiguration.load(from: defaults)
+        MenuBarConfiguration.migrateLegacySettings(in: defaults)
+        #expect(defaults.string(forKey: SettingsKey.menuBarReadings) == "gpu:hottest,fan:percent,memory:percent")
+        #expect(MenuBarConfiguration.load(from: defaults) == before)
+        #expect(defaults.object(forKey: SettingsKey.menuBarItems) == nil)
+        #expect(defaults.object(forKey: SettingsKey.temperatureMetric) == nil)
+        #expect(defaults.string(forKey: SettingsKey.fanSpeedUnit) == "percent", "still the popover's and editor's unit")
+
+        let fresh = UserDefaults(suiteName: "pulse-tests-\(UUID())")!
+        MenuBarConfiguration.migrateLegacySettings(in: fresh)
+        #expect(fresh.string(forKey: SettingsKey.menuBarReadings) == "cpu:average,fan:rpm")
+
+        defaults.set("cpu:hottest", forKey: SettingsKey.menuBarReadings)
+        MenuBarConfiguration.migrateLegacySettings(in: defaults)
+        #expect(defaults.string(forKey: SettingsKey.menuBarReadings) == "cpu:hottest", "migrates once")
     }
 
     @Test func heartbeatModesAndRate() {

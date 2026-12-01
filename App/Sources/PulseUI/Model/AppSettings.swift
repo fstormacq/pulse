@@ -66,9 +66,79 @@ public enum MenuBarItem: String, CaseIterable, Identifiable, Sendable {
 
     var isTemperature: Bool { self == .cpu || self == .gpu }
 
+    /// The formats offered for this reading, the default first. A single one needs no choice.
+    public var formats: [ReadingFormat] {
+        switch self {
+        case .cpu, .gpu: return [.average, .hottest]
+        case .fan: return [.rpm, .percent]
+        case .memory: return [.percent, .used, .free]
+        case .power, .swap: return []
+        }
+    }
+
+    /// Power (watts) and swap (gigabytes used) show one way only; their format is unused.
+    public var defaultFormat: ReadingFormat { formats.first ?? .used }
+
     /// A bare `72%` or `0.3G` could be read as the fan or anything else, so
     /// memory readings keep their label even on one line.
     var alwaysLabelled: Bool { self == .memory || self == .swap }
+}
+
+/// How one menu bar reading shows its value. Each item offers its own formats.
+public enum ReadingFormat: String, CaseIterable, Identifiable, Sendable {
+    case average
+    case hottest
+    case rpm
+    case percent
+    case used
+    case free
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .average: return "Average"
+        case .hottest: return "Hottest sensor"
+        case .rpm: return "RPM"
+        case .percent: return "Percent"
+        case .used: return "GB used"
+        case .free: return "GB free"
+        }
+    }
+
+    /// The short name on a reading's button in Settings (`CPU max`).
+    var shortTitle: String {
+        switch self {
+        case .average: return "avg"
+        case .hottest: return "max"
+        case .rpm: return "RPM"
+        case .percent: return "%"
+        case .used: return "used"
+        case .free: return "free"
+        }
+    }
+}
+
+/// One reading of the menu bar, in the order the user chose.
+public struct MenuBarReading: Equatable, Identifiable, Sendable {
+    public var item: MenuBarItem
+    public var format: ReadingFormat
+    /// No duplicates: an item appears once, so it identifies its reading.
+    public var id: MenuBarItem { item }
+
+    /// A format the item doesn't offer falls back to its default.
+    public init(_ item: MenuBarItem, _ format: ReadingFormat? = nil) {
+        self.item = item
+        self.format = format.flatMap { item.formats.contains($0) ? $0 : nil } ?? item.defaultFormat
+    }
+
+    /// `RAM`, or `FREE` for free memory, which would otherwise read as used.
+    public var label: String { item == .memory && format == .free ? "FREE" : item.shortLabel }
+
+    /// The text on its button in Settings: `CPU max`, `Memory used`, `Power`.
+    public var buttonTitle: String {
+        item.formats.count > 1 ? "\(item.chipTitle) \(format.shortTitle)" : item.chipTitle
+    }
 }
 
 /// Which reading of a sensor group represents its temperature.
@@ -161,8 +231,14 @@ public enum SettingsKey {
     /// Legacy: replaced by an empty `menuBarItems` (see `migrateLegacySettings`).
     public static let menuBarShowsReadings = "menuBarShowsReadings"
     public static let menuBarLayout = "menuBarLayout"
+    /// The readings in order with their format: `cpu:hottest,fan:rpm,memory:used`.
+    public static let menuBarReadings = "menuBarReadings"
+    /// Legacy: the readings before they had an order and a format each.
     public static let menuBarItems = "menuBarItems"
+    /// Legacy: average or hottest, for every temperature in the menu bar.
     public static let temperatureMetric = "temperatureMetric"
+    /// Fan speed in the popover and the curve editor (and, before per-reading
+    /// formats, in the menu bar).
     public static let fanSpeedUnit = "fanSpeedUnit"
     /// Notify when the safety guard hands the fans back to macOS (default on).
     public static let safetyNotifications = "safetyNotifications"
@@ -177,10 +253,21 @@ public struct MenuBarConfiguration: Equatable, Sendable {
     /// No colour in the menu bar: the pulse dot follows the menu bar's ink.
     public var monochrome: Bool
     public var layout: MenuBarLayout
-    public var items: [MenuBarItem]
-    public var metric: TemperatureMetric
-    public var unit: FanSpeedUnit
+    public var readings: [MenuBarReading]
 
+    public var items: [MenuBarItem] { readings.map(\.item) }
+
+    public init(icon: MenuBarIcon = .pulse, heartbeat: HeartbeatMode = .whenWarm, monochrome: Bool = false,
+                layout: MenuBarLayout = .stacked, readings: [MenuBarReading]) {
+        self.icon = icon
+        self.heartbeat = heartbeat
+        self.monochrome = monochrome
+        self.layout = layout
+        self.readings = readings
+    }
+
+    /// Readings in the canonical order, with one temperature metric and one fan
+    /// unit for all: the settings before each reading had its own.
     public init(
         icon: MenuBarIcon = .pulse,
         heartbeat: HeartbeatMode = .whenWarm,
@@ -190,13 +277,18 @@ public struct MenuBarConfiguration: Equatable, Sendable {
         metric: TemperatureMetric = .cpuAverage,
         unit: FanSpeedUnit = .rpm
     ) {
-        self.icon = icon
-        self.heartbeat = heartbeat
-        self.monochrome = monochrome
-        self.layout = layout
-        self.items = items
-        self.metric = metric
-        self.unit = unit
+        self.init(icon: icon, heartbeat: heartbeat, monochrome: monochrome, layout: layout,
+                  readings: Self.readings(items: items, metric: metric, unit: unit))
+    }
+
+    static func readings(items: [MenuBarItem], metric: TemperatureMetric, unit: FanSpeedUnit) -> [MenuBarReading] {
+        MenuBarItem.allCases.filter(items.contains).map { item in
+            switch item {
+            case .cpu, .gpu: return MenuBarReading(item, metric == .cpuMaximum ? .hottest : .average)
+            case .fan: return MenuBarReading(item, unit == .percent ? .percent : .rpm)
+            default: return MenuBarReading(item)
+            }
+        }
     }
 
     public static func load(from defaults: UserDefaults = .standard) -> MenuBarConfiguration {
@@ -205,18 +297,46 @@ public struct MenuBarConfiguration: Equatable, Sendable {
             heartbeat: defaults.string(forKey: SettingsKey.menuBarHeartbeat).flatMap(HeartbeatMode.init) ?? .whenWarm,
             monochrome: defaults.bool(forKey: SettingsKey.menuBarMonochrome),
             layout: defaults.string(forKey: SettingsKey.menuBarLayout).flatMap(MenuBarLayout.init) ?? .stacked,
-            items: defaults.string(forKey: SettingsKey.menuBarItems).map(decodeItems) ?? defaultItems,
-            metric: defaults.string(forKey: SettingsKey.temperatureMetric).flatMap(TemperatureMetric.init) ?? .cpuAverage,
-            unit: defaults.string(forKey: SettingsKey.fanSpeedUnit).flatMap(FanSpeedUnit.init) ?? .rpm
+            readings: defaults.string(forKey: SettingsKey.menuBarReadings).map(decodeReadings) ?? legacyReadings(defaults)
         )
     }
 
-    /// "Show readings" was a separate switch; no reading checked now means the
-    /// same, one setting less. Someone who had turned it off keeps an icon alone.
+    static func legacyReadings(_ defaults: UserDefaults) -> [MenuBarReading] {
+        readings(items: defaults.string(forKey: SettingsKey.menuBarItems).map(decodeItems) ?? defaultItems,
+                 metric: defaults.string(forKey: SettingsKey.temperatureMetric).flatMap(TemperatureMetric.init) ?? .cpuAverage,
+                 unit: defaults.string(forKey: SettingsKey.fanSpeedUnit).flatMap(FanSpeedUnit.init) ?? .rpm)
+    }
+
+    /// Moves older settings to the current ones, once, at launch:
+    /// - "Show readings" off becomes no reading (no reading checked means the same).
+    /// - The readings, the temperature metric and the fan unit become one
+    ///   ordered list with a format per reading, so the menu bar looks the same.
     public static func migrateLegacySettings(in defaults: UserDefaults = .standard) {
-        guard let shows = defaults.object(forKey: SettingsKey.menuBarShowsReadings) as? Bool else { return }
-        if !shows { defaults.set(encodeItems([]), forKey: SettingsKey.menuBarItems) }
-        defaults.removeObject(forKey: SettingsKey.menuBarShowsReadings)
+        if let shows = defaults.object(forKey: SettingsKey.menuBarShowsReadings) as? Bool {
+            if !shows { defaults.set(encodeItems([]), forKey: SettingsKey.menuBarItems) }
+            defaults.removeObject(forKey: SettingsKey.menuBarShowsReadings)
+        }
+        if defaults.string(forKey: SettingsKey.menuBarReadings) == nil {
+            defaults.set(encodeReadings(legacyReadings(defaults)), forKey: SettingsKey.menuBarReadings)
+            defaults.removeObject(forKey: SettingsKey.menuBarItems)
+            defaults.removeObject(forKey: SettingsKey.temperatureMetric)
+        }
+    }
+
+    /// `cpu:hottest,fan:rpm,power`, in the user's order. Unknown items and
+    /// repeats are dropped; a missing or unknown format falls back to the default.
+    public static func decodeReadings(_ text: String) -> [MenuBarReading] {
+        var seen = Set<MenuBarItem>()
+        return text.split(separator: ",").compactMap { part in
+            let fields = part.split(separator: ":", maxSplits: 1).map(String.init)
+            guard let item = fields.first.flatMap(MenuBarItem.init), seen.insert(item).inserted else { return nil }
+            return MenuBarReading(item, fields.count > 1 ? ReadingFormat(rawValue: fields[1]) : nil)
+        }
+    }
+
+    public static func encodeReadings(_ readings: [MenuBarReading]) -> String {
+        readings.map { $0.item.formats.count > 1 ? "\($0.item.rawValue):\($0.format.rawValue)" : $0.item.rawValue }
+            .joined(separator: ",")
     }
 
     /// The icon actually drawn: never leave the item empty.
@@ -243,7 +363,7 @@ public struct MenuBarState: Equatable, Sendable {
     public static let rpmDeadband = 25.0
     public static let percentDeadband = 1.0
     public static let powerDeadband = 0.5
-    public static let swapDeadband = 0.1 * MemoryStatus.gigabyte
+    public static let gigabyteDeadband = 0.1 * MemoryStatus.gigabyte
 
     public var cpuAverage: Double?
     public var cpuMaximum: Double?
@@ -253,6 +373,8 @@ public struct MenuBarState: Equatable, Sendable {
     public var fanPercent: Double?
     public var powerWatts: Double?
     public var memoryPercent: Double?
+    public var memoryUsedBytes: Double?
+    public var memoryFreeBytes: Double?
     public var swapBytes: Double?
     public var memoryPressure: MemoryPressure?
     public var hasFan = false
@@ -280,7 +402,9 @@ public struct MenuBarState: Equatable, Sendable {
         next.fanPercent = Self.damp(fanPercent, fan.flatMap(PulseStore.percent), Self.percentDeadband)
         next.powerWatts = Self.damp(self.powerWatts, powerWatts, Self.powerDeadband)
         next.memoryPercent = Self.damp(memoryPercent, memory?.usedPercent, Self.percentDeadband)
-        next.swapBytes = Self.damp(swapBytes, memory?.swapUsedBytes, Self.swapDeadband)
+        next.memoryUsedBytes = Self.damp(memoryUsedBytes, memory?.usedBytes, Self.gigabyteDeadband)
+        next.memoryFreeBytes = Self.damp(memoryFreeBytes, memory?.freeBytes, Self.gigabyteDeadband)
+        next.swapBytes = Self.damp(swapBytes, memory?.swapUsedBytes, Self.gigabyteDeadband)
         next.memoryPressure = memory?.pressure
         next.hasFan = fan != nil
         next.curveActive = curveActive
@@ -307,25 +431,29 @@ public struct MenuBarState: Equatable, Sendable {
 
     /// The readings to show, in order. A fan item is skipped on fanless Macs.
     public func entries(_ configuration: MenuBarConfiguration) -> [Entry] {
-        configuration.items.compactMap { item in
+        configuration.readings.compactMap { reading in
             let value: String
-            switch item {
+            switch reading.item {
             case .cpu:
-                value = Format.temperature(configuration.metric == .cpuAverage ? cpuAverage : cpuMaximum)
+                value = Format.temperature(reading.format == .hottest ? cpuMaximum : cpuAverage)
             case .gpu:
-                value = Format.temperature(configuration.metric == .cpuAverage ? gpuAverage : gpuMaximum)
+                value = Format.temperature(reading.format == .hottest ? gpuMaximum : gpuAverage)
             case .fan:
                 guard hasFan else { return nil }
-                value = configuration.unit == .rpm ? Format.rpm(fanRPM) : Format.percent(fanPercent)
+                value = reading.format == .percent ? Format.percent(fanPercent) : Format.rpm(fanRPM)
             case .power:
                 value = Format.watts(powerWatts)
             case .memory:
-                value = Format.percent(memoryPercent)
+                switch reading.format {
+                case .used: value = Format.gigabytes(memoryUsedBytes)
+                case .free: value = Format.gigabytes(memoryFreeBytes)
+                default: value = Format.percent(memoryPercent)
+                }
             case .swap:
                 value = Format.gigabytes(swapBytes)
             }
-            return Entry(item: item, label: item.shortLabel, value: value,
-                         pressure: item.alwaysLabelled ? memoryPressure : nil)
+            return Entry(item: reading.item, label: reading.label, value: value,
+                         pressure: reading.item.alwaysLabelled ? memoryPressure : nil)
         }
     }
 
@@ -380,12 +508,12 @@ public enum Format {
         return value < 10 ? String(format: "%.1fW", value) : String(format: "%.0fW", value)
     }
 
-    /// Bytes as `0.3G`, or `24G` from 10 GB so menu bar values stay short
-    /// (`unit: " GB"` for `0.3 GB`; `decimals` to force a precision).
+    /// Bytes as `11.5G`, or `128G` from 100 GB so menu bar values keep the width
+    /// of `88.8G` (`unit: " GB"` for `0.3 GB`; `decimals` to force a precision).
     public static func gigabytes(_ bytes: Double?, unit: String = "G", decimals: Int? = nil) -> String {
         guard let bytes, bytes.isFinite else { return "–" }
         let value = bytes / MemoryStatus.gigabyte
-        let digits = decimals ?? (value < 9.95 ? 1 : 0)
+        let digits = decimals ?? (value < 99.95 ? 1 : 0)
         return String(format: "%.\(digits)f", value) + unit
     }
 

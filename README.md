@@ -79,7 +79,7 @@ The dot is coloured by temperature (green → yellow → orange → red) and bea
   </picture>
 </p>
 
-Click it for the details: average and hottest sensor per group, fan speed and what the curve asks for, memory in use (the bar turns yellow, then red, as macOS runs short of memory), the last few minutes, and the profiles. **Settings › General** changes the icon (pulse dot, heartbeat, fan, or none, in colour or monochrome) and the readings.
+Click it for the details: average and hottest sensor per group, fan speed and what the curve asks for, memory in use (the bar turns yellow, then red, as macOS runs short of memory), the last few minutes, and the profiles. **Settings › General** changes the icon (pulse dot, heartbeat, fan, or none, in colour or monochrome) and the readings: drag them into the order you like, and click one to choose how it shows (average or hottest sensor, RPM or percent, memory as a percentage, GB used or GB free).
 
 ### Profiles
 
