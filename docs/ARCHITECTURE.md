@@ -135,6 +135,7 @@ At every sensor read, the daemon: reads a snapshot â†’ checks the safety guard â
 |---|---|
 | `PulseStore.swift` | The app's state: polls the daemon at its sensor interval, keeps a short history, exposes profiles, runs user actions. Observable, main actor; blocking calls run detached. |
 | `PulseService.swift` | The `PulseService` protocol: `DaemonPulseService` (XPC) and `DirectSensorService` (read-only fallback). |
+| `MemoryStatus.swift` | Memory and swap in use for the menu bar, read by the app itself (`host_statistics64`, `vm.swapusage`): no privileges, so no daemon. |
 | `SampleService.swift` | An in-memory `PulseService` with Mac mini readings, for tests, previews and snapshots. |
 | `UpdateCenter.swift` | New releases and the daemon's version after an upgrade (automatic replacement behind the password prompt). |
 | `ServiceInstaller.swift` | Installs or removes the daemon and the CLI link with the bundled helpers, behind the macOS administrator prompt; launch at login. |

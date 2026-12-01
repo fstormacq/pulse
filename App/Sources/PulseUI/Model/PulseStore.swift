@@ -76,6 +76,8 @@ public final class PulseStore {
 
     @ObservationIgnored let service: any PulseService
     @ObservationIgnored private let fallback: DirectSensorService?
+    /// Reads memory and swap; a fixed reading in previews and snapshots.
+    @ObservationIgnored private let readMemory: @Sendable () -> MemoryStatus?
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var isPopoverOpen = false
     @ObservationIgnored private var lastCurvesRefresh: Date?
@@ -102,9 +104,10 @@ public final class PulseStore {
     public var canSwitchProfile: Bool { canControlFans && stressTest == nil }
 
     public init(service: any PulseService = DaemonPulseService(), fallback: DirectSensorService? = DirectSensorService(),
-                updates: UpdateCenter? = nil) {
+                updates: UpdateCenter? = nil, memory: @escaping @Sendable () -> MemoryStatus? = MemoryStatus.current) {
         self.service = service
         self.fallback = fallback
+        self.readMemory = memory
         self.updates = updates ?? .inert()
         self.updates.onServiceUpdated = { [weak self] in await self?.refresh(forceLists: true) }
     }
@@ -231,6 +234,7 @@ public final class PulseStore {
             gpu: smoothedGPU,
             fan: fans.first,
             powerWatts: powerWatts,
+            memory: readMemory(),
             curveActive: daemonState.isConnected && activeProfile != "auto",
             latched: safetyLatched
         )

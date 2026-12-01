@@ -25,6 +25,8 @@ public enum MenuBarItem: String, CaseIterable, Identifiable, Sendable {
     case gpu
     case fan
     case power
+    case memory
+    case swap
 
     public var id: String { rawValue }
 
@@ -34,6 +36,8 @@ public enum MenuBarItem: String, CaseIterable, Identifiable, Sendable {
         case .gpu: return "GPU temperature"
         case .fan: return "Fan speed"
         case .power: return "Power draw"
+        case .memory: return "Memory used"
+        case .swap: return "Swap used"
         }
     }
 
@@ -43,10 +47,28 @@ public enum MenuBarItem: String, CaseIterable, Identifiable, Sendable {
         case .gpu: return "GPU"
         case .fan: return "FAN"
         case .power: return "PWR"
+        case .memory: return "RAM"
+        case .swap: return "SWP"
+        }
+    }
+
+    /// Name on the toggle buttons in Settings, where the full title would not fit in a row.
+    public var chipTitle: String {
+        switch self {
+        case .cpu: return "CPU"
+        case .gpu: return "GPU"
+        case .fan: return "Fan"
+        case .power: return "Power"
+        case .memory: return "Memory"
+        case .swap: return "Swap"
         }
     }
 
     var isTemperature: Bool { self == .cpu || self == .gpu }
+
+    /// A bare `72%` or `0.3G` could be read as the fan or anything else, so
+    /// memory readings keep their label even on one line.
+    var alwaysLabelled: Bool { self == .memory || self == .swap }
 }
 
 /// Which reading of a sensor group represents its temperature.
@@ -136,6 +158,7 @@ public enum SettingsKey {
     public static let menuBarIcon = "menuBarIcon"
     public static let menuBarHeartbeat = "menuBarHeartbeat"
     public static let menuBarMonochrome = "menuBarMonochrome"
+    /// Legacy: replaced by an empty `menuBarItems` (see `migrateLegacySettings`).
     public static let menuBarShowsReadings = "menuBarShowsReadings"
     public static let menuBarLayout = "menuBarLayout"
     public static let menuBarItems = "menuBarItems"
@@ -153,7 +176,6 @@ public struct MenuBarConfiguration: Equatable, Sendable {
     public var heartbeat: HeartbeatMode
     /// No colour in the menu bar: the pulse dot follows the menu bar's ink.
     public var monochrome: Bool
-    public var showsReadings: Bool
     public var layout: MenuBarLayout
     public var items: [MenuBarItem]
     public var metric: TemperatureMetric
@@ -163,7 +185,6 @@ public struct MenuBarConfiguration: Equatable, Sendable {
         icon: MenuBarIcon = .pulse,
         heartbeat: HeartbeatMode = .whenWarm,
         monochrome: Bool = false,
-        showsReadings: Bool = true,
         layout: MenuBarLayout = .stacked,
         items: [MenuBarItem] = defaultItems,
         metric: TemperatureMetric = .cpuAverage,
@@ -172,7 +193,6 @@ public struct MenuBarConfiguration: Equatable, Sendable {
         self.icon = icon
         self.heartbeat = heartbeat
         self.monochrome = monochrome
-        self.showsReadings = showsReadings
         self.layout = layout
         self.items = items
         self.metric = metric
@@ -184,12 +204,19 @@ public struct MenuBarConfiguration: Equatable, Sendable {
             icon: defaults.string(forKey: SettingsKey.menuBarIcon).flatMap(MenuBarIcon.init) ?? .pulse,
             heartbeat: defaults.string(forKey: SettingsKey.menuBarHeartbeat).flatMap(HeartbeatMode.init) ?? .whenWarm,
             monochrome: defaults.bool(forKey: SettingsKey.menuBarMonochrome),
-            showsReadings: defaults.object(forKey: SettingsKey.menuBarShowsReadings) as? Bool ?? true,
             layout: defaults.string(forKey: SettingsKey.menuBarLayout).flatMap(MenuBarLayout.init) ?? .stacked,
             items: defaults.string(forKey: SettingsKey.menuBarItems).map(decodeItems) ?? defaultItems,
             metric: defaults.string(forKey: SettingsKey.temperatureMetric).flatMap(TemperatureMetric.init) ?? .cpuAverage,
             unit: defaults.string(forKey: SettingsKey.fanSpeedUnit).flatMap(FanSpeedUnit.init) ?? .rpm
         )
+    }
+
+    /// "Show readings" was a separate switch; no reading checked now means the
+    /// same, one setting less. Someone who had turned it off keeps an icon alone.
+    public static func migrateLegacySettings(in defaults: UserDefaults = .standard) {
+        guard let shows = defaults.object(forKey: SettingsKey.menuBarShowsReadings) as? Bool else { return }
+        if !shows { defaults.set(encodeItems([]), forKey: SettingsKey.menuBarItems) }
+        defaults.removeObject(forKey: SettingsKey.menuBarShowsReadings)
     }
 
     /// The icon actually drawn: never leave the item empty.
@@ -216,6 +243,7 @@ public struct MenuBarState: Equatable, Sendable {
     public static let rpmDeadband = 25.0
     public static let percentDeadband = 1.0
     public static let powerDeadband = 0.5
+    public static let swapDeadband = 0.1 * MemoryStatus.gigabyte
 
     public var cpuAverage: Double?
     public var cpuMaximum: Double?
@@ -224,6 +252,8 @@ public struct MenuBarState: Equatable, Sendable {
     public var fanRPM: Double?
     public var fanPercent: Double?
     public var powerWatts: Double?
+    public var memoryPercent: Double?
+    public var swapBytes: Double?
     public var hasFan = false
     public var curveActive = false
     public var latched = false
@@ -236,6 +266,7 @@ public struct MenuBarState: Equatable, Sendable {
         gpu: TemperatureGroupSummary? = nil,
         fan: FanStatusDTO?,
         powerWatts: Double? = nil,
+        memory: MemoryStatus? = nil,
         curveActive: Bool,
         latched: Bool
     ) -> MenuBarState {
@@ -247,6 +278,8 @@ public struct MenuBarState: Equatable, Sendable {
         next.fanRPM = Self.damp(fanRPM, fan?.actualRPM, Self.rpmDeadband)
         next.fanPercent = Self.damp(fanPercent, fan.flatMap(PulseStore.percent), Self.percentDeadband)
         next.powerWatts = Self.damp(self.powerWatts, powerWatts, Self.powerDeadband)
+        next.memoryPercent = Self.damp(memoryPercent, memory?.usedPercent, Self.percentDeadband)
+        next.swapBytes = Self.damp(swapBytes, memory?.swapUsedBytes, Self.swapDeadband)
         next.hasFan = fan != nil
         next.curveActive = curveActive
         next.latched = latched
@@ -267,8 +300,7 @@ public struct MenuBarState: Equatable, Sendable {
 
     /// The readings to show, in order. A fan item is skipped on fanless Macs.
     public func entries(_ configuration: MenuBarConfiguration) -> [Entry] {
-        guard configuration.showsReadings else { return [] }
-        return configuration.items.compactMap { item in
+        configuration.items.compactMap { item in
             let value: String
             switch item {
             case .cpu:
@@ -280,17 +312,28 @@ public struct MenuBarState: Equatable, Sendable {
                 value = configuration.unit == .rpm ? Format.rpm(fanRPM) : Format.percent(fanPercent)
             case .power:
                 value = Format.watts(powerWatts)
+            case .memory:
+                value = Format.percent(memoryPercent)
+            case .swap:
+                value = Format.gigabytes(swapBytes)
             }
             return Entry(item: item, label: item.shortLabel, value: value)
         }
     }
 
-    /// Single-line text. Labels are added once two temperatures could be confused.
+    /// Single-line text. Temperatures are labelled once two of them could be
+    /// confused; memory readings always are.
     public func inlineText(_ configuration: MenuBarConfiguration) -> String {
-        let entries = entries(configuration)
-        let labelled = entries.filter { $0.item.isTemperature }.count > 1
-        return entries.map { labelled && $0.item.isTemperature ? "\($0.label) \($0.value)" : $0.value }
-            .joined(separator: "  ")
+        Self.inlineText(entries(configuration))
+    }
+
+    static func inlineText(_ entries: [Entry]) -> String {
+        let labelTemperatures = entries.filter { $0.item.isTemperature }.count > 1
+        return entries.map { entry in
+            let labelled = entry.item.alwaysLabelled || (labelTemperatures && entry.item.isTemperature)
+            return labelled ? "\(entry.label) \(entry.value)" : entry.value
+        }
+        .joined(separator: "  ")
     }
 
     public var symbol: String {
@@ -322,6 +365,13 @@ public enum Format {
     public static func watts(_ value: Double?) -> String {
         guard let value, value.isFinite else { return "–" }
         return value < 10 ? String(format: "%.1fW", value) : String(format: "%.0fW", value)
+    }
+
+    /// Bytes as `0.3G`, or `24G` from 10 GB.
+    public static func gigabytes(_ bytes: Double?) -> String {
+        guard let bytes, bytes.isFinite else { return "–" }
+        let value = bytes / MemoryStatus.gigabyte
+        return value < 9.95 ? String(format: "%.1fG", value) : String(format: "%.0fG", value)
     }
 
     public static func percent(_ value: Double?) -> String {
