@@ -88,6 +88,17 @@ func main() async {
         ("inline-cpu-fan", MenuBarConfiguration(layout: .inline, items: [.cpu, .fan])),
         ("stacked-mono", MenuBarConfiguration(monochrome: true, layout: .stacked, items: [.cpu, .fan]))
     ]
+    // Memory under pressure: tinted values, and none when monochrome.
+    var pressured = state
+    pressured.memoryPressure = .warning
+    for (name, configuration) in [("memory-warning", MenuBarConfiguration(icon: .heartbeat, layout: .stacked, items: [.cpu, .memory, .fan, .swap])),
+                                  ("memory-warning-inline", MenuBarConfiguration(layout: .inline, items: [.cpu, .memory])),
+                                  ("memory-warning-mono", MenuBarConfiguration(monochrome: true, layout: .stacked, items: [.cpu, .memory]))] {
+        for scheme in [ColorScheme.light, .dark] {
+            await render(MenuBarPreview(state: pressured, configuration: configuration, animated: false).frame(width: 220).padding(8),
+                         scheme: scheme, to: output.appendingPathComponent("menubar-\(name)-\(scheme == .dark ? "dark" : "light").png"))
+        }
+    }
     for (name, configuration) in variants {
         for scheme in [ColorScheme.light, .dark] {
             await render(MenuBarPreview(state: state, configuration: configuration, animated: false).frame(width: 220).padding(8),

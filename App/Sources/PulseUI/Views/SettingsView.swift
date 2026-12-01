@@ -149,8 +149,9 @@ struct GeneralSettings: View {
                 Picker("Icon", selection: $icon) {
                     ForEach(MenuBarIcon.allCases) { Text($0.title).tag($0) }
                 }
-                if icon == .pulse {
-                    Toggle("Monochrome", isOn: $monochrome)
+                Toggle(isOn: $monochrome) {
+                    Text("Monochrome")
+                    Text("No colour in the menu bar: neither the pulse dot nor a memory reading when macOS runs short of memory.")
                 }
                 if icon.canAnimate {
                     Picker(selection: $heartbeat) {

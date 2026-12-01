@@ -254,6 +254,7 @@ public struct MenuBarState: Equatable, Sendable {
     public var powerWatts: Double?
     public var memoryPercent: Double?
     public var swapBytes: Double?
+    public var memoryPressure: MemoryPressure?
     public var hasFan = false
     public var curveActive = false
     public var latched = false
@@ -280,6 +281,7 @@ public struct MenuBarState: Equatable, Sendable {
         next.powerWatts = Self.damp(self.powerWatts, powerWatts, Self.powerDeadband)
         next.memoryPercent = Self.damp(memoryPercent, memory?.usedPercent, Self.percentDeadband)
         next.swapBytes = Self.damp(swapBytes, memory?.swapUsedBytes, Self.swapDeadband)
+        next.memoryPressure = memory?.pressure
         next.hasFan = fan != nil
         next.curveActive = curveActive
         next.latched = latched
@@ -296,6 +298,11 @@ public struct MenuBarState: Equatable, Sendable {
         public var item: MenuBarItem
         public var label: String
         public var value: String
+        /// Memory readings under pressure are tinted (unless the menu bar is monochrome).
+        public var pressure: MemoryPressure? = nil
+
+        /// The value needs a colour: memory or swap while macOS is short of memory.
+        public var isAlert: Bool { pressure == .warning || pressure == .critical }
     }
 
     /// The readings to show, in order. A fan item is skipped on fanless Macs.
@@ -317,7 +324,8 @@ public struct MenuBarState: Equatable, Sendable {
             case .swap:
                 value = Format.gigabytes(swapBytes)
             }
-            return Entry(item: item, label: item.shortLabel, value: value)
+            return Entry(item: item, label: item.shortLabel, value: value,
+                         pressure: item.alwaysLabelled ? memoryPressure : nil)
         }
     }
 
@@ -328,12 +336,17 @@ public struct MenuBarState: Equatable, Sendable {
     }
 
     static func inlineText(_ entries: [Entry]) -> String {
+        inlineParts(entries).map(\.text).joined()
+    }
+
+    /// The single line in runs, so the renderer can colour a reading under memory pressure.
+    static func inlineParts(_ entries: [Entry]) -> [(text: String, pressure: MemoryPressure?)] {
         let labelTemperatures = entries.filter { $0.item.isTemperature }.count > 1
-        return entries.map { entry in
+        return entries.enumerated().map { index, entry in
             let labelled = entry.item.alwaysLabelled || (labelTemperatures && entry.item.isTemperature)
-            return labelled ? "\(entry.label) \(entry.value)" : entry.value
+            let text = (index > 0 ? "  " : "") + (labelled ? "\(entry.label) \(entry.value)" : entry.value)
+            return (text, entry.isAlert ? entry.pressure : nil)
         }
-        .joined(separator: "  ")
     }
 
     public var symbol: String {
@@ -367,11 +380,13 @@ public enum Format {
         return value < 10 ? String(format: "%.1fW", value) : String(format: "%.0fW", value)
     }
 
-    /// Bytes as `0.3G`, or `24G` from 10 GB.
-    public static func gigabytes(_ bytes: Double?) -> String {
+    /// Bytes as `0.3G`, or `24G` from 10 GB so menu bar values stay short
+    /// (`unit: " GB"` for `0.3 GB`; `decimals` to force a precision).
+    public static func gigabytes(_ bytes: Double?, unit: String = "G", decimals: Int? = nil) -> String {
         guard let bytes, bytes.isFinite else { return "–" }
         let value = bytes / MemoryStatus.gigabyte
-        return value < 9.95 ? String(format: "%.1fG", value) : String(format: "%.0fG", value)
+        let digits = decimals ?? (value < 9.95 ? 1 : 0)
+        return String(format: "%.\(digits)f", value) + unit
     }
 
     public static func percent(_ value: Double?) -> String {

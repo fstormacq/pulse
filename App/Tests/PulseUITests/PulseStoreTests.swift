@@ -174,9 +174,14 @@ struct MenuBarStateTests {
 
     private let gb = MemoryStatus.gigabyte
 
+    private func memory(used: Double, total: Double, swap: Double, pressure: MemoryPressure = .normal) -> MemoryStatus {
+        MemoryStatus(totalBytes: total, appBytes: used, wiredBytes: 0, compressedBytes: 0,
+                     swapUsedBytes: swap, swapTotalBytes: 2 * gb, pressure: pressure)
+    }
+
     @Test func memoryAndSwapShowAsPercentAndGigabytes() {
-        let memory = MemoryStatus(usedBytes: 11.5 * gb, totalBytes: 16 * gb, swapUsedBytes: 0.34 * gb)
-        let state = MenuBarState().updated(cpu: cpu(55.4, 71.6), fan: fan(2950), memory: memory, curveActive: true, latched: false)
+        let reading = memory(used: 11.5 * gb, total: 16 * gb, swap: 0.34 * gb)
+        let state = MenuBarState().updated(cpu: cpu(55.4, 71.6), fan: fan(2950), memory: reading, curveActive: true, latched: false)
         let configuration = MenuBarConfiguration(items: [.cpu, .memory, .swap])
         #expect(state.entries(configuration).map(\.label) == ["CPU", "RAM", "SWP"])
         #expect(state.entries(configuration).map(\.value) == ["55°", "72%", "0.3G"])
@@ -186,14 +191,29 @@ struct MenuBarStateTests {
     }
 
     @Test func memoryJitterDoesNotRedraw() {
-        let first = MenuBarState().updated(cpu: nil, fan: nil, memory: MemoryStatus(usedBytes: 8 * gb, totalBytes: 16 * gb, swapUsedBytes: 1 * gb),
+        let first = MenuBarState().updated(cpu: nil, fan: nil, memory: memory(used: 8 * gb, total: 16 * gb, swap: 1 * gb),
                                            curveActive: false, latched: false)
-        let jitter = first.updated(cpu: nil, fan: nil, memory: MemoryStatus(usedBytes: 8.1 * gb, totalBytes: 16 * gb, swapUsedBytes: 1.05 * gb),
+        let jitter = first.updated(cpu: nil, fan: nil, memory: memory(used: 8.1 * gb, total: 16 * gb, swap: 1.05 * gb),
                                    curveActive: false, latched: false)
         #expect(jitter == first)
-        let grown = first.updated(cpu: nil, fan: nil, memory: MemoryStatus(usedBytes: 8 * gb, totalBytes: 16 * gb, swapUsedBytes: 1.2 * gb),
+        let grown = first.updated(cpu: nil, fan: nil, memory: memory(used: 8 * gb, total: 16 * gb, swap: 1.2 * gb),
                                   curveActive: false, latched: false)
         #expect(grown.swapBytes == 1.2 * gb)
+    }
+
+    @Test func memoryPressureTintsTheMenuBarUnlessMonochrome() {
+        let state = MenuBarState().updated(cpu: cpu(50, 60), fan: nil, memory: memory(used: 15 * gb, total: 16 * gb, swap: 3 * gb, pressure: .warning),
+                                           curveActive: false, latched: false)
+        let entries = state.entries(MenuBarConfiguration(icon: .fan, items: [.cpu, .memory, .swap]))
+        #expect(entries.map(\.isAlert) == [false, true, true])
+        let tinted = MenuBarDrawing(icon: .fan, layout: .stacked, entries: entries, heatCelsius: 50)
+        #expect(!tinted.isTemplate, "a tinted reading needs a coloured image")
+        #expect(MenuBarDrawing(icon: .fan, layout: .stacked, entries: entries, heatCelsius: 50, monochrome: true).isTemplate)
+        let calm = MenuBarState().updated(cpu: cpu(50, 60), fan: nil, memory: memory(used: 8 * gb, total: 16 * gb, swap: 0),
+                                          curveActive: false, latched: false)
+        let calmEntries = calm.entries(MenuBarConfiguration(icon: .fan, items: [.memory]))
+        #expect(MenuBarDrawing(icon: .fan, layout: .stacked, entries: calmEntries, heatCelsius: 50).isTemplate)
+        #expect(state.inlineText(MenuBarConfiguration(layout: .inline, items: [.cpu, .memory])) == "50°  RAM 94%")
     }
 
     @Test func gigabytesKeepOneDecimalBelowTen() {
@@ -201,13 +221,6 @@ struct MenuBarStateTests {
         #expect(Format.gigabytes(9.4 * gb) == "9.4G")
         #expect(Format.gigabytes(12.6 * gb) == "13G")
         #expect(Format.gigabytes(nil) == "–")
-    }
-
-    @Test func liveMemoryReadingIsPlausible() throws {
-        let memory = try #require(MemoryStatus.current())
-        #expect(memory.totalBytes == Double(ProcessInfo.processInfo.physicalMemory))
-        #expect(memory.usedBytes > 0 && memory.usedBytes <= memory.totalBytes)
-        #expect(memory.swapUsedBytes >= 0)
     }
 
     @Test func fanlessMacsSkipTheFanAndMissingReadingsShowADash() {

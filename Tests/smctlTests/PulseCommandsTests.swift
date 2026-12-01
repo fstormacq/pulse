@@ -1,5 +1,6 @@
 import XCTest
 import PolicyEngine
+import SMCtlClient
 import SMCtlProtocol
 @testable import smctl
 
@@ -172,6 +173,21 @@ final class PulseCommandsTests: XCTestCase {
         let held = curvePreview(minimum, builtin: false, active: false, range: range)
         XCTAssertFalse(held.contains("macOS") || held.contains("    off"), held)
         XCTAssertTrue(held.contains("at 0%: minimum speed"), held)
+    }
+
+    func testStatusShowsMemoryAndSwap() {
+        let report = StatusReport(
+            timestamp: Date(), daemon: .init(running: false, version: nil, message: nil), profile: nil,
+            temperatures: [], fans: [], curve: [], power: [], safety: nil, conflicts: [], memory: .sample
+        )
+        let text = report.humanDescription
+        XCTAssertTrue(text.contains("Used    11.5 / 16.0 GB (72%) · app 4.5 · wired 2.0 · compressed 5.0 · pressure normal"), text)
+        XCTAssertTrue(text.contains("Swap    0.3 / 1.0 GB"), text)
+        let none = StatusReport(
+            timestamp: Date(), daemon: .init(running: false, version: nil, message: nil), profile: nil,
+            temperatures: [], fans: [], curve: [], power: [], safety: nil, conflicts: [], memory: nil
+        )
+        XCTAssertFalse(none.humanDescription.contains("Memory"))
     }
 
     func testStatusSaysWhenMacOSRunsTheFan() {

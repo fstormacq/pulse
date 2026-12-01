@@ -24,6 +24,9 @@ public struct PopoverView: View {
             if !store.fans.isEmpty {
                 FansCard(fans: store.fans, curve: store.telemetry?.curve ?? [], unit: unit)
             }
+            if let memory = store.memory {
+                MemoryCard(memory: memory)
+            }
             if store.history.count > 1 {
                 HistoryChart(history: store.history, showsFan: !store.isFanless)
             }
@@ -130,16 +133,17 @@ public struct PopoverView: View {
     }
 }
 
-/// Fan speed as a fraction of the fan's range.
+/// Fan speed as a fraction of the fan's range (or any fraction, in `color`).
 struct SpeedBar: View {
     var fraction: Double
+    var color: Color = .accentColor
 
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
                 Capsule().fill(.quaternary)
                 Capsule()
-                    .fill(Color.accentColor.gradient)
+                    .fill(color.gradient)
                     .frame(width: max(6, proxy.size.width * min(1, max(0, fraction))))
             }
         }
@@ -360,6 +364,58 @@ struct FansCard: View {
         case "auto", "system": return "macOS"
         case "manual": return "Pulse"
         default: return fan.mode
+        }
+    }
+}
+
+// MARK: - Memory
+
+/// Laid out like a fan: the amount in use, its share, and a bar coloured by
+/// memory pressure (green, yellow, red, as in Activity Monitor), since a full
+/// RAM is normal on macOS and only pressure says the Mac lacks memory.
+struct MemoryCard: View {
+    let memory: MemoryStatus
+
+    var body: some View {
+        Card(title: "Memory", systemImage: "memorychip") {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(Format.gigabytes(memory.usedBytes, unit: " GB", decimals: 1))
+                        .font(.title3.weight(.semibold))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                    Text("\(Format.percent(memory.usedPercent)) of \(Format.gigabytes(memory.totalBytes, unit: " GB", decimals: 0))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                    Spacer()
+                    Text(Self.pressureTitle(memory.pressure))
+                        .font(.caption)
+                        .foregroundStyle(memory.pressure == .normal ? AnyShapeStyle(.secondary) : AnyShapeStyle(Self.color(memory.pressure)))
+                }
+                SpeedBar(fraction: (memory.usedPercent ?? 0) / 100, color: Self.color(memory.pressure))
+                Text("Swap \(Format.gigabytes(memory.swapUsedBytes, unit: " GB"))")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    static func pressureTitle(_ pressure: MemoryPressure) -> String {
+        switch pressure {
+        case .normal: return "Pressure normal"
+        case .warning: return "Pressure high"
+        case .critical: return "Pressure critical"
+        }
+    }
+
+    static func color(_ pressure: MemoryPressure) -> Color {
+        switch pressure {
+        case .normal: return .green
+        case .warning: return .yellow
+        case .critical: return .red
         }
     }
 }

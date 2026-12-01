@@ -79,7 +79,7 @@ The dot is coloured by temperature (green → yellow → orange → red) and bea
   </picture>
 </p>
 
-Click it for the details: average and hottest sensor per group, fan speed and what the curve asks for, the last few minutes, and the profiles. **Settings › General** changes the icon (pulse dot, heartbeat, fan, or none, in colour or monochrome) and the readings.
+Click it for the details: average and hottest sensor per group, fan speed and what the curve asks for, memory in use (the bar turns yellow, then red, as macOS runs short of memory), the last few minutes, and the profiles. **Settings › General** changes the icon (pulse dot, heartbeat, fan, or none, in colour or monochrome) and the readings.
 
 ### Profiles
 
@@ -140,6 +140,10 @@ Temperatures
 
 Fans
   Fan 0   1341 RPM  9% · target 1340 RPM · manual · range 1000–4900
+
+Memory
+  Used    11.6 / 16.0 GB (72%) · app 4.3 · wired 2.0 · compressed 5.3 · pressure normal
+  Swap    0.3 / 1.0 GB
 
 Safety  ok · ceiling 100.0 °C (hot-spots 110.0 °C)
 
@@ -275,7 +279,7 @@ At rest, the app uses about 0.1 % CPU and 20 MB. With a curve active, the servic
 
 | Command | What it does |
 |---|---|
-| `pulse status [--watch]` | Temperatures, fans, profile, curve, power, safety, other fan apps |
+| `pulse status [--watch]` | Temperatures, fans, memory and swap, profile, curve, power, safety, other fan apps |
 | `pulse fan profile auto\|silent\|balanced\|performance\|<curve>` | Switch profile |
 | `pulse fan curve list\|show\|set\|delete` | Manage curves (`set --dry-run` previews) |
 | `pulse fan stress <profile>… [--load s] [--cool s] [--cpu-only] [--csv file]` | Stress test one or more profiles and compare them |
