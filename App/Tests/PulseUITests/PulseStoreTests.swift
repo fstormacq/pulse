@@ -190,12 +190,27 @@ struct MenuBarStateTests {
         #expect(MenuBarState().entries(MenuBarConfiguration(items: [.memory, .swap])).map(\.value) == ["–", "–"])
     }
 
+    @Test func menuBarAgreesWithThePopoverOnceSwapDrifts() {
+        // Swap went 0.26 GB → 0.17 GB: the popover reads 0.2 GB, the menu bar must too.
+        let before = MenuBarState().updated(cpu: nil, fan: nil, memory: memory(used: 8 * gb, total: 16 * gb, swap: 0.26 * gb),
+                                            curveActive: false, latched: false)
+        let after = before.updated(cpu: nil, fan: nil, memory: memory(used: 8 * gb, total: 16 * gb, swap: 0.17 * gb),
+                                   curveActive: false, latched: false)
+        let swap = MenuBarConfiguration(items: [.swap])
+        #expect(before.entries(swap).map(\.value) == ["0.3G"])
+        #expect(after.entries(swap).map(\.value) == [Format.gigabytes(0.17 * gb)])
+    }
+
     @Test func memoryJitterDoesNotRedraw() {
         let first = MenuBarState().updated(cpu: nil, fan: nil, memory: memory(used: 8 * gb, total: 16 * gb, swap: 1 * gb),
                                            curveActive: false, latched: false)
-        let jitter = first.updated(cpu: nil, fan: nil, memory: memory(used: 8.1 * gb, total: 16 * gb, swap: 1.05 * gb),
+        // 1.06 GB rounds to 1.1 but sits within the margin of the edge: no flip back and forth.
+        let jitter = first.updated(cpu: nil, fan: nil, memory: memory(used: 8.04 * gb, total: 16 * gb, swap: 1.06 * gb),
                                    curveActive: false, latched: false)
         #expect(jitter == first)
+        let nextDigit = first.updated(cpu: nil, fan: nil, memory: memory(used: 8.1 * gb, total: 16 * gb, swap: 1 * gb),
+                                      curveActive: false, latched: false)
+        #expect(nextDigit.memoryUsedBytes == 8.1 * gb, "a new digit on screen must reach the menu bar")
         let grown = first.updated(cpu: nil, fan: nil, memory: memory(used: 8 * gb, total: 16 * gb, swap: 1.2 * gb),
                                   curveActive: false, latched: false)
         #expect(grown.swapBytes == 1.2 * gb)
