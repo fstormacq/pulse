@@ -73,18 +73,22 @@ struct GeneralSettings: View {
     @AppStorage(SettingsKey.menuBarHeartbeat) private var heartbeat: HeartbeatMode = .whenWarm
     @AppStorage(SettingsKey.menuBarMonochrome) private var monochrome = false
     @AppStorage(SettingsKey.menuBarLayout) private var layout: MenuBarLayout = .stacked
-    @AppStorage(SettingsKey.menuBarItems) private var itemsText = MenuBarConfiguration.encodeItems(MenuBarConfiguration.defaultItems)
-    @AppStorage(SettingsKey.temperatureMetric) private var metric: TemperatureMetric = .cpuAverage
-    @AppStorage(SettingsKey.fanSpeedUnit) private var unit: FanSpeedUnit = .rpm
+    @AppStorage(SettingsKey.menuBarReadings) private var readingsText = MenuBarConfiguration.encodeReadings(MenuBarConfiguration().readings)
     @AppStorage(SettingsKey.safetyNotifications) private var safetyNotifications = true
     @State private var launchAtLogin = ServiceInstaller.launchesAtLogin
     @State private var loginError: String?
 
-    private var items: [MenuBarItem] { MenuBarConfiguration.decodeItems(itemsText) }
+    private var readings: Binding<[MenuBarReading]> {
+        Binding {
+            MenuBarConfiguration.decodeReadings(readingsText)
+        } set: {
+            readingsText = MenuBarConfiguration.encodeReadings($0)
+        }
+    }
 
     private var configuration: MenuBarConfiguration {
         MenuBarConfiguration(icon: icon, heartbeat: heartbeat, monochrome: monochrome, layout: layout,
-                             items: items, metric: metric, unit: unit)
+                             readings: readings.wrappedValue)
     }
 
     /// Readings this Mac can show: no fan on a fanless MacBook Air.
@@ -103,46 +107,16 @@ struct GeneralSettings: View {
         return text
     }
 
-    private func binding(for item: MenuBarItem) -> Binding<Bool> {
-        Binding {
-            items.contains(item)
-        } set: { enabled in
-            var items = items
-            if enabled { items.append(item) } else { items.removeAll { $0 == item } }
-            itemsText = MenuBarConfiguration.encodeItems(items)
-        }
-    }
-
     var body: some View {
         Form {
             // What the menu bar shows, top to bottom: the preview, the readings
-            // (and only the options of the readings that are on), then the icon.
+            // (each with its own format, in the user's order), then the icon.
             Section("Menu bar") {
                 MenuBarPreview(state: store.menuBar, configuration: configuration)
-                LabeledContent("Show") {
-                    HStack(spacing: 6) {
-                        ForEach(offeredItems) { item in
-                            Toggle(item.chipTitle, isOn: binding(for: item))
-                                .toggleStyle(.button)
-                                .help(item.title)
-                        }
-                    }
-                }
-                if !items.isEmpty {
+                ReadingsEditor(readings: readings, offered: offeredItems)
+                if !readings.wrappedValue.isEmpty {
                     Picker("Layout", selection: $layout) {
                         ForEach(MenuBarLayout.allCases) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                }
-                if items.contains(where: \.isTemperature) {
-                    Picker("Temperature", selection: $metric) {
-                        ForEach(TemperatureMetric.allCases) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                }
-                if items.contains(.fan), offeredItems.contains(.fan) {
-                    Picker("Fan speed", selection: $unit) {
-                        ForEach(FanSpeedUnit.allCases) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.segmented)
                 }

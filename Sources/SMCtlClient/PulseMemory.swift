@@ -24,7 +24,8 @@ public enum MemoryPressure: String, Codable, Sendable, CaseIterable {
 public struct MemoryStatus: Codable, Equatable, Sendable {
     public static let gigabyte = 1_073_741_824.0
 
-    /// Physical memory in use, as Activity Monitor's "Memory Used": app + wired + compressed.
+    /// Physical memory in use: app + wired + compressed, from the page counts (as `vm_stat`, `top`).
+    /// Activity Monitor also counts purgeable caches and boot carve-outs; see the README.
     public var usedBytes: Double
     public var totalBytes: Double
     /// Anonymous memory of apps the system cannot simply drop.

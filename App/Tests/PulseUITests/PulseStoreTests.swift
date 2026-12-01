@@ -150,11 +150,38 @@ struct MenuBarStateTests {
 
     @Test func smallFluctuationsDoNotChangeTheState() {
         let first = MenuBarState().updated(cpu: cpu(55.2, 70), gpu: gpu(40), fan: fan(1450), powerWatts: 6.2, curveActive: true, latched: false)
-        let jitter = first.updated(cpu: cpu(55.8, 70.5), gpu: gpu(40.6), fan: fan(1462), powerWatts: 6.5, curveActive: true, latched: false)
+        // 55.6 °C rounds to 56 but sits within the margin of the edge: no flip back and forth.
+        let jitter = first.updated(cpu: cpu(55.6, 70.5), gpu: gpu(40.6), fan: fan(1462), powerWatts: 6.5, curveActive: true, latched: false)
         #expect(jitter == first, "jitter inside the deadbands must not redraw the menu bar")
         let moved = first.updated(cpu: cpu(56.1, 70), gpu: gpu(40), fan: fan(1450), powerWatts: 6.2, curveActive: true, latched: false)
         #expect(moved != first)
         #expect(moved.cpuAverage == 56.1)
+    }
+
+    @Test func roundedReadingsMatchAFreshReading() {
+        // Shown at 55.4 (55°), the CPU reaches 56.0: the popover says 56°, so must the menu bar.
+        let first = MenuBarState().updated(cpu: cpu(55.4, 70), fan: nil, curveActive: false, latched: false)
+        let warmer = first.updated(cpu: cpu(56.0, 70), fan: nil, curveActive: false, latched: false)
+        let cpuOnly = MenuBarConfiguration(items: [.cpu])
+        #expect(warmer.entries(cpuOnly).map(\.value) == ["56°"])
+        // Back to 55.6 (rounds to 56): still 56°, and 55.2 brings 55° back.
+        let edge = warmer.updated(cpu: cpu(55.6, 70), fan: nil, curveActive: false, latched: false)
+        #expect(edge.entries(cpuOnly).map(\.value) == ["56°"])
+        let cooler = edge.updated(cpu: cpu(55.2, 70), fan: nil, curveActive: false, latched: false)
+        #expect(cooler.entries(cpuOnly).map(\.value) == ["55°"])
+    }
+
+    @Test func memoryUsedAndFreeMatchAFreshReading() {
+        let used = MenuBarConfiguration(readings: [MenuBarReading(.memory, .used)])
+        let free = MenuBarConfiguration(readings: [MenuBarReading(.memory, .free)])
+        var state = MenuBarState()
+        for value in [10.36, 10.47, 10.38, 10.29, 10.52, 10.44] {
+            state = state.updated(cpu: nil, fan: nil, memory: memory(used: value * gb, total: 16 * gb, swap: 0),
+                                  curveActive: false, latched: false)
+            // Never a whole step behind: at most one digit off, and only within 20 MB of an edge.
+            #expect(abs(Double(state.entries(used)[0].value.dropLast())! - value) <= 0.05 + 0.02 + 1e-9)
+            #expect(abs(Double(state.entries(free)[0].value.dropLast())! - (16 - value)) <= 0.05 + 0.02 + 1e-9)
+        }
     }
 
     @Test func entriesFollowItemsMetricAndUnit() {
@@ -190,12 +217,27 @@ struct MenuBarStateTests {
         #expect(MenuBarState().entries(MenuBarConfiguration(items: [.memory, .swap])).map(\.value) == ["–", "–"])
     }
 
+    @Test func menuBarAgreesWithThePopoverOnceSwapDrifts() {
+        // Swap went 0.26 GB → 0.17 GB: the popover reads 0.2 GB, the menu bar must too.
+        let before = MenuBarState().updated(cpu: nil, fan: nil, memory: memory(used: 8 * gb, total: 16 * gb, swap: 0.26 * gb),
+                                            curveActive: false, latched: false)
+        let after = before.updated(cpu: nil, fan: nil, memory: memory(used: 8 * gb, total: 16 * gb, swap: 0.17 * gb),
+                                   curveActive: false, latched: false)
+        let swap = MenuBarConfiguration(items: [.swap])
+        #expect(before.entries(swap).map(\.value) == ["0.3G"])
+        #expect(after.entries(swap).map(\.value) == [Format.gigabytes(0.17 * gb)])
+    }
+
     @Test func memoryJitterDoesNotRedraw() {
         let first = MenuBarState().updated(cpu: nil, fan: nil, memory: memory(used: 8 * gb, total: 16 * gb, swap: 1 * gb),
                                            curveActive: false, latched: false)
-        let jitter = first.updated(cpu: nil, fan: nil, memory: memory(used: 8.1 * gb, total: 16 * gb, swap: 1.05 * gb),
+        // 1.06 GB rounds to 1.1 but sits within the margin of the edge: no flip back and forth.
+        let jitter = first.updated(cpu: nil, fan: nil, memory: memory(used: 8.04 * gb, total: 16 * gb, swap: 1.06 * gb),
                                    curveActive: false, latched: false)
         #expect(jitter == first)
+        let nextDigit = first.updated(cpu: nil, fan: nil, memory: memory(used: 8.1 * gb, total: 16 * gb, swap: 1 * gb),
+                                      curveActive: false, latched: false)
+        #expect(nextDigit.memoryUsedBytes == 8.1 * gb, "a new digit on screen must reach the menu bar")
         let grown = first.updated(cpu: nil, fan: nil, memory: memory(used: 8 * gb, total: 16 * gb, swap: 1.2 * gb),
                                   curveActive: false, latched: false)
         #expect(grown.swapBytes == 1.2 * gb)
@@ -216,10 +258,22 @@ struct MenuBarStateTests {
         #expect(state.inlineText(MenuBarConfiguration(layout: .inline, items: [.cpu, .memory])) == "50°  RAM 94%")
     }
 
-    @Test func gigabytesKeepOneDecimalBelowTen() {
+    @Test func eachReadingHasItsOwnFormat() {
+        let state = MenuBarState().updated(cpu: cpu(55.4, 71.6), fan: fan(2950), memory: memory(used: 11.5 * gb, total: 16 * gb, swap: 0),
+                                           curveActive: true, latched: false)
+        let configuration = MenuBarConfiguration(readings: [MenuBarReading(.memory, .used), MenuBarReading(.fan, .percent),
+                                                            MenuBarReading(.cpu, .hottest)])
+        #expect(state.entries(configuration).map(\.value) == ["11.5G", "50%", "72°"])
+        #expect(state.entries(configuration).map(\.label) == ["RAM", "FAN", "CPU"])
+        let free = MenuBarConfiguration(layout: .inline, readings: [MenuBarReading(.cpu), MenuBarReading(.memory, .free)])
+        #expect(state.inlineText(free) == "55°  FREE 4.5G", "free memory must not read as used")
+    }
+
+    @Test func gigabytesKeepOneDecimalBelowAHundred() {
         #expect(Format.gigabytes(0) == "0.0G")
-        #expect(Format.gigabytes(9.4 * gb) == "9.4G")
-        #expect(Format.gigabytes(12.6 * gb) == "13G")
+        #expect(Format.gigabytes(12.6 * gb) == "12.6G")
+        #expect(Format.gigabytes(127.6 * gb) == "128G")
+        #expect(Format.gigabytes(16 * gb, unit: " GB", decimals: 0) == "16 GB")
         #expect(Format.gigabytes(nil) == "–")
     }
 
@@ -283,6 +337,37 @@ struct MenuBarConfigurationTests {
         MenuBarConfiguration.migrateLegacySettings(in: shown)
         #expect(MenuBarConfiguration.load(from: shown).items == [.cpu, .gpu])
         #expect(shown.object(forKey: SettingsKey.menuBarShowsReadings) == nil)
+    }
+
+    @Test func readingsKeepTheirOrderAndFormat() {
+        let readings = MenuBarConfiguration.decodeReadings("memory:free,cpu:hottest,fan,power:percent,cpu:average,bogus,swap")
+        #expect(readings.map(\.item) == [.memory, .cpu, .fan, .power, .swap], "user order kept; repeats and unknown items dropped")
+        #expect(readings.map(\.format) == [.free, .hottest, .rpm, .used, .used], "a missing or foreign format falls back to the default")
+        #expect(MenuBarConfiguration.encodeReadings(readings) == "memory:free,cpu:hottest,fan:rpm,power,swap")
+        #expect(MenuBarConfiguration.decodeReadings("").isEmpty)
+        #expect(MenuBarReading(.gpu, .free).format == .average)
+    }
+
+    @Test func legacySettingsMigrateToTheSameReadings() {
+        let defaults = UserDefaults(suiteName: "pulse-tests-\(UUID())")!
+        defaults.set("fan,gpu,memory", forKey: SettingsKey.menuBarItems)
+        defaults.set(TemperatureMetric.cpuMaximum.rawValue, forKey: SettingsKey.temperatureMetric)
+        defaults.set(FanSpeedUnit.percent.rawValue, forKey: SettingsKey.fanSpeedUnit)
+        let before = MenuBarConfiguration.load(from: defaults)
+        MenuBarConfiguration.migrateLegacySettings(in: defaults)
+        #expect(defaults.string(forKey: SettingsKey.menuBarReadings) == "gpu:hottest,fan:percent,memory:percent")
+        #expect(MenuBarConfiguration.load(from: defaults) == before)
+        #expect(defaults.object(forKey: SettingsKey.menuBarItems) == nil)
+        #expect(defaults.object(forKey: SettingsKey.temperatureMetric) == nil)
+        #expect(defaults.string(forKey: SettingsKey.fanSpeedUnit) == "percent", "still the popover's and editor's unit")
+
+        let fresh = UserDefaults(suiteName: "pulse-tests-\(UUID())")!
+        MenuBarConfiguration.migrateLegacySettings(in: fresh)
+        #expect(fresh.string(forKey: SettingsKey.menuBarReadings) == "cpu:average,fan:rpm")
+
+        defaults.set("cpu:hottest", forKey: SettingsKey.menuBarReadings)
+        MenuBarConfiguration.migrateLegacySettings(in: defaults)
+        #expect(defaults.string(forKey: SettingsKey.menuBarReadings) == "cpu:hottest", "migrates once")
     }
 
     @Test func heartbeatModesAndRate() {

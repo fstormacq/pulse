@@ -70,7 +70,7 @@ public enum MenuBarRenderer {
         case .cpu, .gpu: return "188°"
         case .fan: return value.hasSuffix("%") ? "100%" : "8888"
         case .power: return "88.8W"
-        case .memory: return "100%"
+        case .memory: return value.hasSuffix("%") ? "100%" : "88.8G"
         case .swap: return "88.8G"
         }
     }

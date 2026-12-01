@@ -80,6 +80,8 @@ func main() async {
         ("stacked-all", MenuBarConfiguration(layout: .stacked, items: MenuBarItem.allCases)),
         ("stacked-memory", MenuBarConfiguration(layout: .stacked, items: [.cpu, .memory, .fan, .swap])),
         ("inline-memory", MenuBarConfiguration(layout: .inline, items: [.cpu, .memory])),
+        ("stacked-formats", MenuBarConfiguration(layout: .stacked, readings: [MenuBarReading(.memory, .used), MenuBarReading(.cpu, .hottest),
+                                                                         MenuBarReading(.swap), MenuBarReading(.fan, .percent)])),
         ("stacked-noicon", MenuBarConfiguration(icon: .none, layout: .stacked, items: [.cpu, .gpu])),
         ("heartbeat-stacked", MenuBarConfiguration(icon: .heartbeat, layout: .stacked, items: [.cpu, .fan])),
         ("fan-inline", MenuBarConfiguration(icon: .fan, layout: .inline, items: [.cpu, .fan])),

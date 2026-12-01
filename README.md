@@ -79,7 +79,14 @@ The dot is coloured by temperature (green → yellow → orange → red) and bea
   </picture>
 </p>
 
-Click it for the details: average and hottest sensor per group, fan speed and what the curve asks for, memory in use (the bar turns yellow, then red, as macOS runs short of memory), the last few minutes, and the profiles. **Settings › General** changes the icon (pulse dot, heartbeat, fan, or none, in colour or monochrome) and the readings.
+Click it for the details: average and hottest sensor per group, fan speed and what the curve asks for, memory in use (the bar turns yellow, then red, as macOS runs short of memory), the last few minutes, and the profiles. **Settings › General** changes the icon (pulse dot, heartbeat, fan, or none, in colour or monochrome) and the readings: drag them into the order you like, and click one to choose how it shows (average or hottest sensor, RPM or percent, memory as a percentage, GB used or GB free).
+
+**How memory is counted.** Memory used is app memory + wired + compressed, from the kernel's page counts, the way `vm_stat`, `top` and most monitors read them. Two things are left out on purpose:
+
+- **Purgeable caches.** Apps mark these as disposable, and macOS drops them the moment memory runs short, so they are not memory an app holds on to.
+- **Memory outside the kernel's page lists.** About 0.5 GB on a 16 GB Mac is set aside at boot for firmware and hardware. No page count describes it, and it barely moves while the Mac runs.
+
+Activity Monitor counts both, so it shows about 0.5–1 GB more than Pulse. Memory *pressure* is the same in both, since it comes straight from macOS.
 
 ### Profiles
 
