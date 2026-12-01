@@ -236,7 +236,6 @@ struct MenuBarConfigurationTests {
         #expect(configuration.icon == .pulse)
         #expect(configuration.heartbeat == .whenWarm)
         #expect(!configuration.monochrome)
-        #expect(configuration.showsReadings)
         #expect(configuration.layout == .stacked)
         #expect(configuration.items == [.cpu, .fan])
     }
@@ -249,12 +248,28 @@ struct MenuBarConfigurationTests {
 
     @Test func readingsCanBeHiddenAndTheItemIsNeverEmpty() {
         let state = MenuBarState().updated(cpu: nil, fan: nil, curveActive: false, latched: false)
-        let iconOnly = MenuBarConfiguration(icon: .heartbeat, showsReadings: false)
+        let iconOnly = MenuBarConfiguration(icon: .heartbeat, items: [])
         #expect(state.entries(iconOnly).isEmpty)
         #expect(iconOnly.effectiveIcon(hasReadings: false) == .heartbeat)
-        let nothing = MenuBarConfiguration(icon: .none, showsReadings: false)
+        let nothing = MenuBarConfiguration(icon: .none, items: [])
         #expect(nothing.effectiveIcon(hasReadings: false) == .pulse, "an empty item would be unclickable")
         #expect(MenuBarConfiguration(icon: .none).effectiveIcon(hasReadings: true) == .none)
+    }
+
+    @Test func hiddenReadingsMigrateToNoItems() {
+        let hidden = UserDefaults(suiteName: "pulse-tests-\(UUID())")!
+        hidden.set(false, forKey: SettingsKey.menuBarShowsReadings)
+        hidden.set("cpu,fan", forKey: SettingsKey.menuBarItems)
+        MenuBarConfiguration.migrateLegacySettings(in: hidden)
+        #expect(MenuBarConfiguration.load(from: hidden).items.isEmpty)
+        #expect(hidden.object(forKey: SettingsKey.menuBarShowsReadings) == nil)
+
+        let shown = UserDefaults(suiteName: "pulse-tests-\(UUID())")!
+        shown.set(true, forKey: SettingsKey.menuBarShowsReadings)
+        shown.set("cpu,gpu", forKey: SettingsKey.menuBarItems)
+        MenuBarConfiguration.migrateLegacySettings(in: shown)
+        #expect(MenuBarConfiguration.load(from: shown).items == [.cpu, .gpu])
+        #expect(shown.object(forKey: SettingsKey.menuBarShowsReadings) == nil)
     }
 
     @Test func heartbeatModesAndRate() {

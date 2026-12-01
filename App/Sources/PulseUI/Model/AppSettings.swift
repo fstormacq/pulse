@@ -52,6 +52,18 @@ public enum MenuBarItem: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// Name on the toggle buttons in Settings, where the full title would not fit in a row.
+    public var chipTitle: String {
+        switch self {
+        case .cpu: return "CPU"
+        case .gpu: return "GPU"
+        case .fan: return "Fan"
+        case .power: return "Power"
+        case .memory: return "Memory"
+        case .swap: return "Swap"
+        }
+    }
+
     var isTemperature: Bool { self == .cpu || self == .gpu }
 
     /// A bare `72%` or `0.3G` could be read as the fan or anything else, so
@@ -146,6 +158,7 @@ public enum SettingsKey {
     public static let menuBarIcon = "menuBarIcon"
     public static let menuBarHeartbeat = "menuBarHeartbeat"
     public static let menuBarMonochrome = "menuBarMonochrome"
+    /// Legacy: replaced by an empty `menuBarItems` (see `migrateLegacySettings`).
     public static let menuBarShowsReadings = "menuBarShowsReadings"
     public static let menuBarLayout = "menuBarLayout"
     public static let menuBarItems = "menuBarItems"
@@ -163,7 +176,6 @@ public struct MenuBarConfiguration: Equatable, Sendable {
     public var heartbeat: HeartbeatMode
     /// No colour in the menu bar: the pulse dot follows the menu bar's ink.
     public var monochrome: Bool
-    public var showsReadings: Bool
     public var layout: MenuBarLayout
     public var items: [MenuBarItem]
     public var metric: TemperatureMetric
@@ -173,7 +185,6 @@ public struct MenuBarConfiguration: Equatable, Sendable {
         icon: MenuBarIcon = .pulse,
         heartbeat: HeartbeatMode = .whenWarm,
         monochrome: Bool = false,
-        showsReadings: Bool = true,
         layout: MenuBarLayout = .stacked,
         items: [MenuBarItem] = defaultItems,
         metric: TemperatureMetric = .cpuAverage,
@@ -182,7 +193,6 @@ public struct MenuBarConfiguration: Equatable, Sendable {
         self.icon = icon
         self.heartbeat = heartbeat
         self.monochrome = monochrome
-        self.showsReadings = showsReadings
         self.layout = layout
         self.items = items
         self.metric = metric
@@ -194,12 +204,19 @@ public struct MenuBarConfiguration: Equatable, Sendable {
             icon: defaults.string(forKey: SettingsKey.menuBarIcon).flatMap(MenuBarIcon.init) ?? .pulse,
             heartbeat: defaults.string(forKey: SettingsKey.menuBarHeartbeat).flatMap(HeartbeatMode.init) ?? .whenWarm,
             monochrome: defaults.bool(forKey: SettingsKey.menuBarMonochrome),
-            showsReadings: defaults.object(forKey: SettingsKey.menuBarShowsReadings) as? Bool ?? true,
             layout: defaults.string(forKey: SettingsKey.menuBarLayout).flatMap(MenuBarLayout.init) ?? .stacked,
             items: defaults.string(forKey: SettingsKey.menuBarItems).map(decodeItems) ?? defaultItems,
             metric: defaults.string(forKey: SettingsKey.temperatureMetric).flatMap(TemperatureMetric.init) ?? .cpuAverage,
             unit: defaults.string(forKey: SettingsKey.fanSpeedUnit).flatMap(FanSpeedUnit.init) ?? .rpm
         )
+    }
+
+    /// "Show readings" was a separate switch; no reading checked now means the
+    /// same, one setting less. Someone who had turned it off keeps an icon alone.
+    public static func migrateLegacySettings(in defaults: UserDefaults = .standard) {
+        guard let shows = defaults.object(forKey: SettingsKey.menuBarShowsReadings) as? Bool else { return }
+        if !shows { defaults.set(encodeItems([]), forKey: SettingsKey.menuBarItems) }
+        defaults.removeObject(forKey: SettingsKey.menuBarShowsReadings)
     }
 
     /// The icon actually drawn: never leave the item empty.
@@ -283,8 +300,7 @@ public struct MenuBarState: Equatable, Sendable {
 
     /// The readings to show, in order. A fan item is skipped on fanless Macs.
     public func entries(_ configuration: MenuBarConfiguration) -> [Entry] {
-        guard configuration.showsReadings else { return [] }
-        return configuration.items.compactMap { item in
+        configuration.items.compactMap { item in
             let value: String
             switch item {
             case .cpu:
