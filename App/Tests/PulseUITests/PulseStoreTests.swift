@@ -160,8 +160,8 @@ struct MenuBarStateTests {
     @Test func entriesFollowItemsMetricAndUnit() {
         let state = MenuBarState().updated(cpu: cpu(55.4, 71.6), gpu: gpu(41.2), fan: fan(2950), powerWatts: 6.24, curveActive: true, latched: false)
         let all = MenuBarConfiguration(layout: .stacked, items: MenuBarItem.allCases)
-        #expect(state.entries(all).map(\.value) == ["55°", "41°", "2950", "6.2W"])
-        #expect(state.entries(all).map(\.label) == ["CPU", "GPU", "FAN", "PWR"])
+        #expect(state.entries(all).map(\.value) == ["55°", "41°", "2950", "6.2W", "–", "–"])
+        #expect(state.entries(all).map(\.label) == ["CPU", "GPU", "FAN", "PWR", "RAM", "SWP"])
         let hottestPercent = MenuBarConfiguration(items: [.cpu, .fan], metric: .cpuMaximum, unit: .percent)
         #expect(state.entries(hottestPercent).map(\.value) == ["72°", "50%"])
     }
@@ -170,6 +170,44 @@ struct MenuBarStateTests {
         let state = MenuBarState().updated(cpu: cpu(55.4, 71.6), gpu: gpu(41.2), fan: fan(2950), curveActive: true, latched: false)
         #expect(state.inlineText(MenuBarConfiguration(layout: .inline, items: [.cpu, .fan])) == "55°  2950")
         #expect(state.inlineText(MenuBarConfiguration(layout: .inline, items: [.cpu, .gpu, .fan])) == "CPU 55°  GPU 41°  2950")
+    }
+
+    private let gb = MemoryStatus.gigabyte
+
+    @Test func memoryAndSwapShowAsPercentAndGigabytes() {
+        let memory = MemoryStatus(usedBytes: 11.5 * gb, totalBytes: 16 * gb, swapUsedBytes: 0.34 * gb)
+        let state = MenuBarState().updated(cpu: cpu(55.4, 71.6), fan: fan(2950), memory: memory, curveActive: true, latched: false)
+        let configuration = MenuBarConfiguration(items: [.cpu, .memory, .swap])
+        #expect(state.entries(configuration).map(\.label) == ["CPU", "RAM", "SWP"])
+        #expect(state.entries(configuration).map(\.value) == ["55°", "72%", "0.3G"])
+        // A bare percentage could be the fan: memory readings stay labelled on one line.
+        #expect(state.inlineText(MenuBarConfiguration(layout: .inline, items: [.cpu, .fan, .memory])) == "55°  2950  RAM 72%")
+        #expect(MenuBarState().entries(MenuBarConfiguration(items: [.memory, .swap])).map(\.value) == ["–", "–"])
+    }
+
+    @Test func memoryJitterDoesNotRedraw() {
+        let first = MenuBarState().updated(cpu: nil, fan: nil, memory: MemoryStatus(usedBytes: 8 * gb, totalBytes: 16 * gb, swapUsedBytes: 1 * gb),
+                                           curveActive: false, latched: false)
+        let jitter = first.updated(cpu: nil, fan: nil, memory: MemoryStatus(usedBytes: 8.1 * gb, totalBytes: 16 * gb, swapUsedBytes: 1.05 * gb),
+                                   curveActive: false, latched: false)
+        #expect(jitter == first)
+        let grown = first.updated(cpu: nil, fan: nil, memory: MemoryStatus(usedBytes: 8 * gb, totalBytes: 16 * gb, swapUsedBytes: 1.2 * gb),
+                                  curveActive: false, latched: false)
+        #expect(grown.swapBytes == 1.2 * gb)
+    }
+
+    @Test func gigabytesKeepOneDecimalBelowTen() {
+        #expect(Format.gigabytes(0) == "0.0G")
+        #expect(Format.gigabytes(9.4 * gb) == "9.4G")
+        #expect(Format.gigabytes(12.6 * gb) == "13G")
+        #expect(Format.gigabytes(nil) == "–")
+    }
+
+    @Test func liveMemoryReadingIsPlausible() throws {
+        let memory = try #require(MemoryStatus.current())
+        #expect(memory.totalBytes == Double(ProcessInfo.processInfo.physicalMemory))
+        #expect(memory.usedBytes > 0 && memory.usedBytes <= memory.totalBytes)
+        #expect(memory.swapUsedBytes >= 0)
     }
 
     @Test func fanlessMacsSkipTheFanAndMissingReadingsShowADash() {
