@@ -30,6 +30,7 @@ public final class StatusItemController: NSObject, NSPopoverDelegate {
         self.openSettings = openSettings
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
+        MenuBarConfiguration.migrateLegacySettings()
 
         if let button = statusItem.button {
             button.target = self

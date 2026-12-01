@@ -136,7 +136,7 @@ extension PulseStore {
     /// `stressTest` names a curve whose stress test is shown as running (nothing runs).
     public static func preview(_ service: SampleService = SampleService(), samples: Int = 60,
                                updates: UpdateCenter? = nil, stressTest: String? = nil) async -> PulseStore {
-        let store = PulseStore(service: service, fallback: nil, updates: updates)
+        let store = PulseStore(service: service, fallback: nil, updates: updates, memory: { .sample })
         if let stressTest {
             store.stressTestDidStart(StressTestModel(profile: stressTest.lowercased(), title: stressTest, service: nil, store: store))
         }

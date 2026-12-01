@@ -60,7 +60,7 @@ The app already includes the `pulse` command, so install one or the other.
 
 ### The menu bar
 
-The dot is coloured by temperature (green → yellow → orange → red) and beats like a heart when the Mac is warm, faster as it heats up. Next to it, the readings you choose: CPU and GPU temperature, fan speed, power draw.
+The dot is coloured by temperature (green → yellow → orange → red) and beats like a heart when the Mac is warm, faster as it heats up. Next to it, the readings you choose: CPU and GPU temperature, fan speed, power draw, memory and swap in use.
 
 <p align="center">
   <picture>

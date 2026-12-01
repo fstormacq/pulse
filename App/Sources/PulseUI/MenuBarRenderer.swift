@@ -66,6 +66,8 @@ public enum MenuBarRenderer {
         case .cpu, .gpu: return "188°"
         case .fan: return value.hasSuffix("%") ? "100%" : "8888"
         case .power: return "88.8W"
+        case .memory: return "100%"
+        case .swap: return "88.8G"
         }
     }
 
@@ -175,9 +177,7 @@ public enum MenuBarRenderer {
 
         if drawing.layout == .inline {
             let font = inlineFont
-            let labelled = entries.filter { $0.item == .cpu || $0.item == .gpu }.count > 1
-            let text = entries.map { labelled && ($0.item == .cpu || $0.item == .gpu) ? "\($0.label) \($0.value)" : $0.value }
-                .joined(separator: "  ")
+            let text = MenuBarState.inlineText(entries)
             let width = ceil((text as NSString).size(withAttributes: [.font: font]).width)
             // Digits and capitals centred: baseline half a cap height below the middle.
             let baseline = (height + font.capHeight) / 2

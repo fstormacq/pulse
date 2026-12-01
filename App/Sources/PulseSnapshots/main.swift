@@ -78,11 +78,13 @@ func main() async {
     let variants: [(String, MenuBarConfiguration)] = [
         ("stacked-cpu-fan", MenuBarConfiguration(layout: .stacked, items: [.cpu, .fan])),
         ("stacked-all", MenuBarConfiguration(layout: .stacked, items: MenuBarItem.allCases)),
+        ("stacked-memory", MenuBarConfiguration(layout: .stacked, items: [.cpu, .memory, .fan, .swap])),
+        ("inline-memory", MenuBarConfiguration(layout: .inline, items: [.cpu, .memory])),
         ("stacked-noicon", MenuBarConfiguration(icon: .none, layout: .stacked, items: [.cpu, .gpu])),
         ("heartbeat-stacked", MenuBarConfiguration(icon: .heartbeat, layout: .stacked, items: [.cpu, .fan])),
         ("fan-inline", MenuBarConfiguration(icon: .fan, layout: .inline, items: [.cpu, .fan])),
-        ("pulse-only", MenuBarConfiguration(icon: .pulse, showsReadings: false)),
-        ("heartbeat-only", MenuBarConfiguration(icon: .heartbeat, showsReadings: false)),
+        ("pulse-only", MenuBarConfiguration(icon: .pulse, items: [])),
+        ("heartbeat-only", MenuBarConfiguration(icon: .heartbeat, items: [])),
         ("inline-cpu-fan", MenuBarConfiguration(layout: .inline, items: [.cpu, .fan])),
         ("stacked-mono", MenuBarConfiguration(monochrome: true, layout: .stacked, items: [.cpu, .fan]))
     ]
