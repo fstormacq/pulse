@@ -314,6 +314,14 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     public func show(_ destination: SettingsDestination = .pane(.general)) {
+        // A sheet (the stress test, an alert) is open: only bring the window
+        // back. Switching tabs or curves under it detaches the sheet, which
+        // SwiftUI then presents again at a stale size, its buttons cut off.
+        if let window, window.attachedSheet != nil {
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+            return
+        }
         navigation.apply(destination)
         if window == nil {
             let tabs = NSTabViewController()
