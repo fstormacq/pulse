@@ -46,7 +46,7 @@ Modules are listed from the bottom of the dependency graph to the top.
 | `ProductIdentity.swift` | Every product-specific name: CLI and daemon names, mach service, LaunchDaemon and helper paths, config path, log subsystem, GitHub and Homebrew names. |
 | `PulseVersion.swift` | The version, `0.0.0-dev` in the repository. `scripts/set-version.sh` writes the real one for a release build. |
 
-**Why**: smctl's code refers to these constants instead of literals, so Pulse could rename everything (smctl → pulse, `dev.smctl.*` → `com.stormacq.pulse.*`) by editing one file, and upstream merges do not conflict on names.
+**Why**: smctl's code refers to these constants instead of literals, so Pulse could rename everything (smctl → pulse, `dev.smctl.*` → `com.stormacq.pulse.*`) by editing one file.
 
 ### `SMCCore`: talking to the hardware
 
@@ -89,6 +89,7 @@ Every method takes and returns JSON-encoded `Data` (`SMCtlProtocolCoding`), so a
 | `DaemonClient.swift` | The XPC connection, a blocking `call` with a timeout, and the version checks (daemon older than the client, newer release available). |
 | `PulseDaemonClient.swift` | Pulse's calls on that connection. |
 | `PulseSystemInfo.swift` | Sensor groups (CPU `Tp*`, GPU `Tg*`, board `Ts*`) and summaries; detection of other fan apps. |
+| `PulseMemory.swift` | Memory, swap and memory pressure (`host_statistics64`, `vm.swapusage`, `kern.memorystatus_vm_pressure_level`). No privileges needed, so the app and `pulse status` read them directly, without the daemon. |
 | `PulseStress.swift` | The stress test engine (CPU and Metal load, sampling, summary), used by `pulse fan stress` and the app. |
 | `PulseUpdates.swift` | `InstallChannel` (cask, formula, download, source) and `DaemonUpdateDecision` (when to replace the daemon). |
 
@@ -135,7 +136,6 @@ At every sensor read, the daemon: reads a snapshot → checks the safety guard �
 |---|---|
 | `PulseStore.swift` | The app's state: polls the daemon at its sensor interval, keeps a short history, exposes profiles, runs user actions. Observable, main actor; blocking calls run detached. |
 | `PulseService.swift` | The `PulseService` protocol: `DaemonPulseService` (XPC) and `DirectSensorService` (read-only fallback). |
-| `MemoryStatus.swift` | Memory and swap in use for the menu bar, read by the app itself (`host_statistics64`, `vm.swapusage`): no privileges, so no daemon. |
 | `SampleService.swift` | An in-memory `PulseService` with Mac mini readings, for tests, previews and snapshots. |
 | `UpdateCenter.swift` | New releases and the daemon's version after an upgrade (automatic replacement behind the password prompt). |
 | `ServiceInstaller.swift` | Installs or removes the daemon and the CLI link with the bundled helpers, behind the macOS administrator prompt; launch at login. |
@@ -224,21 +224,22 @@ Change the view and its model, add or update a case in `PulseSnapshots`, render 
 
 Edit `Sources/ProductIdentity/ProductIdentity.swift` only. Changing the mach service or paths needs a reinstall of the daemon, and old paths go into `legacyLaunchDaemonPlistPaths` so `daemon uninstall` cleans them up.
 
-## Working with upstream smctl
+## Relationship with smctl
 
-Pulse is a fork of [leaperone/smctl](https://github.com/leaperone/smctl) and merges its changes:
+Pulse started as a fork of [leaperone/smctl](https://github.com/leaperone/smctl) (version 0.2.4) and is now developed independently: it no longer merges smctl's `main`. Pulse's changes to smctl's own files (`Daemon.swift`, `SMCtl.swift`, `PolicyEngine.swift`…) are too deep for regular merges to be worth it.
 
-```console
-$ git remote add upstream https://github.com/leaperone/smctl.git   # once
-$ git fetch upstream && git switch -c chore/merge-upstream dev
-$ git merge upstream/main
-```
+- **Change smctl's files freely** when that gives the simplest code. Separate `Pulse*.swift` files are still a good home for new features, but no longer a rule.
+- **Pick up smctl changes one at a time.** Now and then, look at what smctl has done since the last check and bring over what helps Pulse:
 
-To keep those merges easy:
+  ```console
+  $ git remote add smctl https://github.com/leaperone/smctl.git   # once
+  $ git fetch smctl && git log --oneline 7e05b90..smctl/main
+  $ git cherry-pick <commit>      # or port it by hand
+  ```
 
-- **Extend, don't rewrite.** smctl's files (`Daemon.swift`, `SMCtl.swift`, `PolicyEngine.swift`…) change as little as possible. Pulse's additions live in separate files (`PulseFanCurves.swift`, `PulseCommands.swift`, `PulseProtocol.swift`…), as extensions where possible.
-- **Names go through `ProductIdentity`**, never as literals.
-- **Generic improvements are kept as isolated, tested commits** (percent curves, shapes, the write dead band…), so they can be proposed to smctl as pull requests.
+  Last checked: smctl `7e05b90` (2 December 2026), nothing taken. Update this line after each check.
+
+- **Keep the credit.** smctl's copyright stays in `LICENSE`, as the MIT license requires, and the README says what Pulse is built on.
 
 ## Further reading
 

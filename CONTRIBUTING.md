@@ -83,7 +83,7 @@ Development builds are signed ad hoc, like releases: the daemon accepts writes f
 
 - Swift 6 with strict concurrency, `swift-tools-version: 6.0`. Follow the style of the file you edit.
 - Explain **why** in comments, not what. Keep comments up to date when you change the code next to them.
-- Pulse is a fork of [smctl](https://github.com/leaperone/smctl) and merges its changes. Extend smctl's files instead of rewriting them, and put Pulse-specific code in separate files (`Pulse*.swift`). [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#working-with-upstream-smctl) explains how.
+- Pulse started from [smctl](https://github.com/leaperone/smctl) but no longer merges it: change smctl's files when that gives the simplest code. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#relationship-with-smctl) explains how smctl changes are picked up.
 - Product names and paths (CLI name, daemon label, config path, URLs) live only in `Sources/ProductIdentity/ProductIdentity.swift`.
 - User-facing text is in English, short and concrete. The design notes in `docs/ROADMAP.md` and `docs/PLAN.md` are in French; the smctl research notes in `docs/` are in Chinese.
 

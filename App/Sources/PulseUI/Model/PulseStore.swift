@@ -59,6 +59,8 @@ public final class PulseStore {
     public private(set) var busyProfile: String?
     /// Only reassigned when it changes, so the menu bar item redraws rarely.
     public private(set) var menuBar = MenuBarState()
+    /// Memory and swap, read by the app itself at each poll.
+    public private(set) var memory: MemoryStatus?
     public var actionError: String?
     /// Called on each change of the daemon's safety guard (see `SafetyNotifier`).
     @ObservationIgnored private var safetyObservers: [@MainActor (SafetyEvent) -> Void] = []
@@ -187,6 +189,7 @@ public final class PulseStore {
                 telemetry = try? await Task.detached { try fallback.telemetry() }.value
             }
         }
+        assignIfChanged(\.memory, readMemory())
         appendHistory(now: now)
         updateMenuBar(now: now)
         onRefresh?()
@@ -234,7 +237,7 @@ public final class PulseStore {
             gpu: smoothedGPU,
             fan: fans.first,
             powerWatts: powerWatts,
-            memory: readMemory(),
+            memory: memory,
             curveActive: daemonState.isConnected && activeProfile != "auto",
             latched: safetyLatched
         )

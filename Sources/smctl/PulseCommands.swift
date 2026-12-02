@@ -8,7 +8,7 @@ import SMCtlClient
 import SMCtlProtocol
 
 // Pulse commands: `pulse status` and `pulse fan curve …`. Kept apart from
-// SMCtl.swift so upstream merges stay simple.
+// SMCtl.swift, which already holds the whole command tree.
 
 private func withDaemon<T>(_ body: () throws -> T) throws -> T {
     do {
@@ -23,7 +23,7 @@ private func withDaemon<T>(_ body: () throws -> T) throws -> T {
 struct Status: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "status",
-        abstract: "Overview: temperatures, fans, active profile, daemon and safety state."
+        abstract: "Overview: temperatures, fans, memory, active profile, daemon and safety state."
     )
 
     @Flag(name: .long, help: "Print machine-readable JSON.")
@@ -85,6 +85,8 @@ struct StatusReport: Codable, Equatable {
     var fans: [Fan]
     var curve: [FanCurveStateDTO]
     var power: [PowerReadingDTO]
+    /// Read by the CLI itself, with or without the daemon.
+    var memory: MemoryStatus?
     var safety: SafetyStateDTO?
     var conflicts: [FanControlConflict]
     /// Seconds between the daemon's sensor reads; nil without a daemon or from an older one.
@@ -136,7 +138,7 @@ struct StatusReport: Codable, Equatable {
     init(
         timestamp: Date, daemon: DaemonState, profile: String?, temperatures: [TemperatureDTO],
         fans: [FanStatusDTO], curve: [FanCurveStateDTO], power: [PowerReadingDTO],
-        safety: SafetyStateDTO?, conflicts: [FanControlConflict]
+        safety: SafetyStateDTO?, conflicts: [FanControlConflict], memory: MemoryStatus? = MemoryStatus.current()
     ) {
         self.timestamp = timestamp
         self.daemon = daemon
@@ -153,6 +155,7 @@ struct StatusReport: Codable, Equatable {
         }
         self.curve = curve
         self.power = power
+        self.memory = memory
         self.safety = safety
         self.conflicts = conflicts
     }
@@ -209,6 +212,15 @@ struct StatusReport: Codable, Equatable {
             }
         }
 
+        if let memory {
+            let percent = memory.usedPercent.map { " (\(Int($0.rounded()))%)" } ?? ""
+            out += "\nMemory\n"
+            out += "  " + pad("Used", 8) + "\(gigabytes(memory.usedBytes)) / \(gigabytes(memory.totalBytes)) GB\(percent)"
+                + " · app \(gigabytes(memory.appBytes)) · wired \(gigabytes(memory.wiredBytes))"
+                + " · compressed \(gigabytes(memory.compressedBytes)) · pressure \(memory.pressure.rawValue)\n"
+            out += "  " + pad("Swap", 8) + "\(gigabytes(memory.swapUsedBytes)) / \(gigabytes(memory.swapTotalBytes)) GB\n"
+        }
+
         if !power.isEmpty {
             out += "\nPower\n  " + power.map { "\($0.name) \(String(format: "%.1f", $0.value)) \($0.unit ?? "")" }.joined(separator: " · ") + "\n"
         }
@@ -232,6 +244,10 @@ struct StatusReport: Codable, Equatable {
         }
         return out
     }
+}
+
+private func gigabytes(_ bytes: Double) -> String {
+    String(format: "%.1f", bytes / MemoryStatus.gigabyte)
 }
 
 private func pad(_ text: String, _ width: Int) -> String {
