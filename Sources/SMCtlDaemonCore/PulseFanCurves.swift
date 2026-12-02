@@ -5,9 +5,9 @@ import ProductIdentity
 import SMCCore
 import SMCtlProtocol
 
-// Pulse additions to the daemon, kept out of Daemon.swift so upstream merges stay
-// simple: percent/shape curves in TOML, curve management, telemetry, and the
-// SMC write deadband.
+// Pulse additions to the daemon, kept out of Daemon.swift so that file stays
+// about config, timers and XPC: percent/shape curves in TOML, curve management,
+// telemetry, and the SMC write deadband.
 
 private let pulseLogger = Logger(subsystem: ProductIdentity.logSubsystem, category: "curves")
 
