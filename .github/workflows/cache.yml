@@ -1,17 +1,16 @@
 name: SwiftPM cache
 
 # Pull requests only restore the SwiftPM cache: a cache saved from a pull
-# request is visible to that pull request alone. This saves it from the branch
-# the pull requests target, and only when the dependencies change (or by hand,
-# Actions › SwiftPM cache › Run workflow, e.g. after the cache was evicted):
+# request is visible to that pull request alone. This keeps one cache per
+# branch the pull requests target:
 #   dev  → spm-test-…     the debug builds and tests, for pull requests into dev
 #   main → spm-release-…  the release builds, for pull requests into main
+# Every push checks, on ubuntu, that the cache for the current dependencies
+# exists; macOS only builds it when it is missing (new dependencies, or GitHub
+# evicted it after 7 days unused or over the 10 GB quota).
 on:
   push:
     branches: [dev, main]
-    paths:
-      - "Package.resolved"
-      - "App/Package.resolved"
   workflow_dispatch:
 
 concurrency:
@@ -20,17 +19,43 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read  # list the caches
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+  KIND: ${{ github.ref == 'refs/heads/main' && 'release' || 'test' }}
 
 jobs:
+  check:
+    name: Is the cache there?
+    if: github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      missing: ${{ steps.lookup.outputs.missing }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Look up the cache
+        id: lookup
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # The key the pull requests restore first (macOS runners).
+          PREFIX: spm-${{ env.KIND }}-macOS-${{ hashFiles('Package.resolved', 'App/Package.resolved') }}-
+        run: |
+          found="$(gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "$PREFIX" --limit 1 --json key --jq '.[0].key // empty')"
+          if [[ -n "$found" ]]; then
+            echo "Cache present: $found"
+            echo "missing=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No cache for the current dependencies on $GITHUB_REF_NAME: building it."
+            echo "missing=true" >> "$GITHUB_OUTPUT"
+          fi
+
   cache:
     name: Save the SwiftPM cache
-    if: github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'
+    needs: check
+    if: needs.check.outputs.missing == 'true'
     runs-on: macos-26
-    env:
-      KIND: ${{ github.ref == 'refs/heads/main' && 'release' || 'test' }}
     steps:
       - uses: actions/checkout@v5
 
