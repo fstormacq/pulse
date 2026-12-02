@@ -6,7 +6,7 @@ Thanks for your interest in Pulse. This guide covers how changes flow from a bra
 
 1. Branch from **`dev`**: `feat/…`, `fix/…`, `docs/…`, `ci/…`, `chore/…`.
 2. Open a pull request **into `dev`**, titled like a commit: `fix(app): keep the popover open after Install…`.
-3. CI must pass (both packages and the title check), and the maintainer reviews it. It is squash-merged: one commit on `dev`.
+3. CI must pass (the tests of both packages, skipped when only documentation changes, and the title check), and the maintainer reviews it. It is squash-merged: one commit on `dev`. These are the only tests the change gets: nothing runs them again after the merge.
 4. When `dev` holds what the next version needs, the maintainer opens a pull request **from `dev` into `main`**. Merging it publishes the release.
 
 Nobody pushes to `dev` or `main` directly.
@@ -94,8 +94,8 @@ Open an [issue](https://github.com/fstormacq/pulse/issues/new/choose) with the o
 ## Releases (maintainer)
 
 1. Make sure `dev` is green and holds what the release needs.
-2. Open a pull request from `dev` into `main`. The **Release** check builds the next version as a preview and prints its number in the run's summary.
-3. Merge it with **Create a merge commit**. The **Release** workflow then tests, builds `Pulse-X.Y.Z.zip` and `pulse-cli-X.Y.Z-arm64.tar.gz`, publishes the GitHub release, and updates the Homebrew tap [`fstormacq/homebrew-tap`](https://github.com/fstormacq/homebrew-tap).
+2. Open a pull request from `dev` into `main`. The **Release preview** check builds `Pulse-X.Y.Z.zip` and `pulse-cli-X.Y.Z-arm64.tar.gz` and prints the version and the checksums in the run's summary. It runs no tests: `dev` is already tested. When no release is due, it is skipped.
+3. Merge it with **Create a merge commit**. The **Release** workflow then publishes those same files as the GitHub release, without rebuilding them, and updates the Homebrew tap [`fstormacq/homebrew-tap`](https://github.com/fstormacq/homebrew-tap). If it finds no preview (a merge forced past the checks), it fails, and `make release` is the way out.
 4. For a first release, or to add an introduction to the notes, write `docs/release-notes/X.Y.Z.md` beforehand: the notes start with it.
 
 `make release VERSION=X.Y.Z` does the same from a Mac, if the workflow is unavailable.
@@ -106,8 +106,8 @@ These settings support the flow above; they are listed here so they can be check
 
 - **General › Pull Requests**: allow merge commits and squash merging, not rebase merging; the commit title is the pull request's title and the message is left empty, for both. Automatically delete head branches (`dev` is protected from deletion by its ruleset, so merging `dev` into `main` keeps it).
 - **Rules › Rulesets**:
-  - `main`: require a pull request with 1 approval from a code owner, resolved conversations, the checks *Build & Test (macOS)* and *App Build & Test (macOS 26)*, allowed merge method *Merge*; block force pushes and deletion.
-  - `dev`: the same, with allowed merge method *Squash*, the extra check *Pull request title*, and branches required to be up to date before merging.
+  - `main`: require a pull request with 1 approval from a code owner, resolved conversations, the check *Release preview*, allowed merge method *Merge*; block force pushes and deletion.
+  - `dev`: the same, with the checks *Test* and *Pull request title* instead, allowed merge method *Squash*, and branches required to be up to date before merging. The "up to date" rule is what lets nothing run after a merge: the tested code is exactly the code that lands.
   - Both: the maintainer may bypass, for pull requests only, to merge their own pull requests without a second reviewer.
 - **Secrets › Actions**: `TAP_TOKEN`, a fine-grained token with *Contents: read and write* on `fstormacq/homebrew-tap` only, used by the release workflow to update the tap.
 - **CODEOWNERS** (`.github/CODEOWNERS`) requests the maintainer's review on every pull request.

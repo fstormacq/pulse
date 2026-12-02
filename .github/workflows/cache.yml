@@ -1,0 +1,54 @@
+name: SwiftPM cache
+
+# Pull requests only restore the SwiftPM cache: a cache saved from a pull
+# request is visible to that pull request alone. This saves it from the branch
+# the pull requests target, and only when the dependencies change (or by hand,
+# Actions › SwiftPM cache › Run workflow, e.g. after the cache was evicted):
+#   dev  → spm-test-…     the debug builds and tests, for pull requests into dev
+#   main → spm-release-…  the release builds, for pull requests into main
+on:
+  push:
+    branches: [dev, main]
+    paths:
+      - "Package.resolved"
+      - "App/Package.resolved"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  cache:
+    name: Save the SwiftPM cache
+    if: github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    env:
+      KIND: ${{ github.ref == 'refs/heads/main' && 'release' || 'test' }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build
+        run: |
+          if [[ "$KIND" == release ]]; then
+            swift build -c release
+            swift build -c release --package-path App --product Pulse
+          else
+            swift build --build-tests
+            swift build --build-tests --package-path App
+          fi
+
+      - name: Save
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .build
+            App/.build
+            ~/Library/Caches/org.swift.swiftpm
+          key: spm-${{ env.KIND }}-${{ runner.os }}-${{ hashFiles('Package.resolved', 'App/Package.resolved') }}-${{ github.run_id }}
