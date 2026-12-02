@@ -330,7 +330,7 @@ pulse CLI ───────────────────────�
                                           │          └─ /etc/pulse/config.toml
 ```
 
-- `Sources/`: the core package (smctl, plus Pulse's additions in separate files): SMC access, policy engine, daemon, XPC protocol and client, CLI.
+- `Sources/`: the core package, built on smctl's code: SMC access, policy engine, daemon, XPC protocol and client, CLI.
 - `App/`: the menu bar app, a separate SwiftPM package (open `App/Package.swift` in Xcode).
 - Details, tests and tools: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Design notes and history: [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/PLAN.md](docs/PLAN.md) (in French).
 
@@ -338,7 +338,7 @@ pulse CLI ───────────────────────�
 
 ## Built on smctl
 
-Pulse is a fork of [**smctl**](https://github.com/leaperone/smctl) by harryisfish and contributors (MIT). smctl provides the hardware layer, the privileged service, the fan curve engine and its safety mechanisms, plus battery, power and display control. Pulse keeps all of it and merges upstream changes regularly.
+Pulse started as a fork of [**smctl**](https://github.com/leaperone/smctl) by harryisfish and contributors (MIT). smctl provided the hardware layer, the privileged service, the fan curve engine and its safety mechanisms, plus battery, power and display control. Pulse has since grown its own way and is developed independently. It still picks up useful smctl changes, one at a time.
 
 ## License
 

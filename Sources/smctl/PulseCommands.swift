@@ -8,7 +8,7 @@ import SMCtlClient
 import SMCtlProtocol
 
 // Pulse commands: `pulse status` and `pulse fan curve …`. Kept apart from
-// SMCtl.swift so upstream merges stay simple.
+// SMCtl.swift, which already holds the whole command tree.
 
 private func withDaemon<T>(_ body: () throws -> T) throws -> T {
     do {
