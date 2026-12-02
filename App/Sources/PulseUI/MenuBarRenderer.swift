@@ -1,4 +1,5 @@
 import AppKit
+import SMCtlClient
 
 /// What one frame of the menu bar item shows.
 public struct MenuBarDrawing: Equatable, Sendable {
@@ -28,9 +29,12 @@ public struct MenuBarDrawing: Equatable, Sendable {
         self.monochrome = monochrome
     }
 
-    /// The coloured dot needs a non-template image; everything else is
-    /// monochrome and tinted by macOS for the menu bar appearance.
-    public var isTemplate: Bool { latched || monochrome || icon != .pulse }
+    /// Colour (the heat dot, a memory warning) needs a non-template image;
+    /// otherwise the image is monochrome and tinted by macOS for the menu bar
+    /// appearance. Monochrome turns every colour off.
+    public var isTemplate: Bool {
+        monochrome || !((icon == .pulse && !latched) || entries.contains(where: \.isAlert))
+    }
 
     /// Colour of the pulse dot, or nil when the image is a template.
     public var dotColor: NSColor? { isTemplate ? nil : MenuBarRenderer.heatColor(heatCelsius) }
@@ -66,8 +70,17 @@ public enum MenuBarRenderer {
         case .cpu, .gpu: return "188°"
         case .fan: return value.hasSuffix("%") ? "100%" : "8888"
         case .power: return "88.8W"
-        case .memory: return "100%"
+        case .memory: return value.hasSuffix("%") ? "100%" : "88.8G"
         case .swap: return "88.8G"
+        }
+    }
+
+    /// Orange rather than yellow for a warning: yellow text is unreadable on a light menu bar.
+    static func pressureColor(_ pressure: MemoryPressure?) -> NSColor? {
+        switch pressure {
+        case .warning: return .systemOrange
+        case .critical: return .systemRed
+        default: return nil
         }
     }
 
@@ -83,7 +96,7 @@ public enum MenuBarRenderer {
 
     public static func image(_ drawing: MenuBarDrawing) -> NSImage {
         let icon = drawing.latched && drawing.icon == .none ? .fan : drawing.icon
-        let readings = layoutReadings(drawing)
+        let readings = layoutReadings(drawing, tinted: !drawing.isTemplate)
         let iconWidth = iconSlot(icon)
         let gap = iconWidth > 0 && readings.width > 0 ? iconGap : 0
         let width = ceil(max(1, iconWidth + gap + readings.width))
@@ -171,18 +184,24 @@ public enum MenuBarRenderer {
         NSPoint(x: x, y: baseline - font.ascender)
     }
 
-    static func layoutReadings(_ drawing: MenuBarDrawing) -> Readings {
+    static func layoutReadings(_ drawing: MenuBarDrawing, tinted: Bool = false) -> Readings {
         let entries = drawing.entries
         guard !entries.isEmpty else { return Readings(width: 0) { _, _ in } }
 
         if drawing.layout == .inline {
             let font = inlineFont
-            let text = MenuBarState.inlineText(entries)
+            let parts = MenuBarState.inlineParts(entries)
+            let text = parts.map(\.text).joined()
             let width = ceil((text as NSString).size(withAttributes: [.font: font]).width)
             // Digits and capitals centred: baseline half a cap height below the middle.
             let baseline = (height + font.capHeight) / 2
             return Readings(width: width) { x, ink in
-                (text as NSString).draw(at: origin(x: x, baseline: baseline, font: font), withAttributes: [.font: font, .foregroundColor: ink])
+                let string = NSMutableAttributedString()
+                for part in parts {
+                    let color = (tinted ? pressureColor(part.pressure) : nil) ?? ink
+                    string.append(NSAttributedString(string: part.text, attributes: [.font: font, .foregroundColor: color]))
+                }
+                string.draw(at: origin(x: x, baseline: baseline, font: font))
             }
         }
 
@@ -212,8 +231,9 @@ public enum MenuBarRenderer {
                     (entry.label as NSString).draw(at: origin(x: x, baseline: baseline, font: labelFont),
                                                    withAttributes: [.font: labelFont, .foregroundColor: ink.withAlphaComponent(0.75)])
                     let valueWidth = (entry.value as NSString).size(withAttributes: [.font: valueFont]).width
+                    let color = (tinted ? pressureColor(entry.pressure) : nil) ?? ink
                     (entry.value as NSString).draw(at: origin(x: x + columnWidths[index] - valueWidth, baseline: baseline, font: valueFont),
-                                                   withAttributes: [.font: valueFont, .foregroundColor: ink])
+                                                   withAttributes: [.font: valueFont, .foregroundColor: color])
                 }
                 x += columnWidths[index] + columnGap
             }
