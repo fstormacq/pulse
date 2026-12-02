@@ -58,19 +58,6 @@ jobs:
       - name: Swift version
         run: swift --version
 
-      - name: Restore the SwiftPM cache
-        # Saved by cache.yml from dev: a pull request never writes the cache.
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            .build
-            App/.build
-            ~/Library/Caches/org.swift.swiftpm
-          key: spm-test-${{ runner.os }}-${{ hashFiles('Package.resolved', 'App/Package.resolved') }}
-          restore-keys: |
-            spm-test-${{ runner.os }}-${{ hashFiles('Package.resolved', 'App/Package.resolved') }}-
-            spm-test-${{ runner.os }}-
-
       - name: Test both packages
         # Mock-based by design: CI VMs have no AppleSMC service, and the app's
         # tests run on SampleService fakes (no SMC, no daemon, no privileges).

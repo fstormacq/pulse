@@ -69,19 +69,6 @@ jobs:
         with:
           fetch-depth: 0  # the tags, for the notes
 
-      - name: Restore the SwiftPM cache
-        # Saved by cache.yml from main: a pull request never writes the cache.
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            .build
-            App/.build
-            ~/Library/Caches/org.swift.swiftpm
-          key: spm-release-${{ runner.os }}-${{ hashFiles('Package.resolved', 'App/Package.resolved') }}
-          restore-keys: |
-            spm-release-${{ runner.os }}-${{ hashFiles('Package.resolved', 'App/Package.resolved') }}-
-            spm-release-${{ runner.os }}-
-
       - name: Package
         run: |
           make package VERSION="$VERSION"
