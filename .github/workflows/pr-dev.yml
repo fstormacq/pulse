@@ -1,0 +1,77 @@
+name: Pull request into dev
+
+# dev only accepts a pull request that is up to date, squash-merged: the code
+# tested here is exactly the commit that lands on dev, and main only ever
+# receives dev. These are the only tests of a change; nothing runs them again
+# after the merge. The title has its own workflow (pr-title.yml): it runs again
+# when the title is edited, without running the tests again.
+on:
+  pull_request:
+    branches: [dev]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+    steps:
+      - name: Does the pull request change code?
+        id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          code=false
+          while IFS= read -r file; do
+            case "$file" in
+              *.md | docs/* | assets/* | LICENSE) ;;
+              *) code=true; echo "Code change: $file"; break ;;
+            esac
+          done < <(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename')
+          [[ "$code" == true ]] || echo "::notice::Documentation only: the tests are skipped."
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: Test
+    needs: changes
+    # A skipped job counts as passed for a required check. Skip only when the
+    # changes are known to be documentation: if "Changes" fails, test anyway.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    # The app targets macOS 26 and needs Xcode 26 (SwiftUI macros); the
+    # macos-26 image has both. The core package builds there too.
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Swift version
+        run: swift --version
+
+      - name: Restore the SwiftPM cache
+        # Saved by cache.yml from dev: a pull request never writes the cache.
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .build
+            App/.build
+            ~/Library/Caches/org.swift.swiftpm
+          key: spm-test-${{ runner.os }}-${{ hashFiles('Package.resolved', 'App/Package.resolved') }}
+          restore-keys: |
+            spm-test-${{ runner.os }}-${{ hashFiles('Package.resolved', 'App/Package.resolved') }}-
+            spm-test-${{ runner.os }}-
+
+      - name: Test both packages
+        # Mock-based by design: CI VMs have no AppleSMC service, and the app's
+        # tests run on SampleService fakes (no SMC, no daemon, no privileges).
+        run: make test

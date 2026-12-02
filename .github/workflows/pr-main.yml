@@ -1,0 +1,106 @@
+name: Pull request into main
+
+# dev → main is a release. Nothing is tested here: dev only holds code tested by
+# pull-request-into-dev, and main only ever receives dev, so the merge has
+# exactly dev's code. This builds the release assets once, for the commit at the
+# head of dev; the push to main (release.yml) publishes these very files.
+on:
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Only dev goes into main
+        if: github.head_ref != 'dev'
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          echo "::error::main only receives pull requests from dev, not from '$HEAD_REF'. See CONTRIBUTING.md."
+          exit 1
+
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # the tags, for the next version
+
+      - name: Next version
+        id: version
+        run: |
+          version="$(scripts/next-version.sh)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ -z "$version" ]]; then
+            echo "::notice::No feat, fix or perf commit since the last release: merging publishes nothing."
+            echo "No release: no feat, fix or perf commit since the last release." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::notice::Next version: $version"
+          fi
+
+  preview:
+    name: Release preview
+    needs: version
+    # A skipped job counts as passed for a required check: skip only when no
+    # release is due, and fail here when "Version" failed.
+    if: ${{ !cancelled() && !(needs.version.result == 'success' && needs.version.outputs.version == '') }}
+    runs-on: macos-26
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Version failed
+        if: needs.version.result != 'success'
+        run: |
+          echo "::error::The Version job failed: see its log."
+          exit 1
+
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # the tags, for the notes
+
+      - name: Restore the SwiftPM cache
+        # Saved by cache.yml from main: a pull request never writes the cache.
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .build
+            App/.build
+            ~/Library/Caches/org.swift.swiftpm
+          key: spm-release-${{ runner.os }}-${{ hashFiles('Package.resolved', 'App/Package.resolved') }}
+          restore-keys: |
+            spm-release-${{ runner.os }}-${{ hashFiles('Package.resolved', 'App/Package.resolved') }}-
+            spm-release-${{ runner.os }}-
+
+      - name: Package
+        run: |
+          make package VERSION="$VERSION"
+          scripts/release-notes.sh "$VERSION" > dist/release/NOTES.md
+          {
+            echo "## Pulse $VERSION"
+            echo
+            echo "Merging this pull request publishes these assets (artifact \`release-${{ github.event.pull_request.head.sha }}\`)."
+            echo
+            echo '```'
+            cat dist/release/SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the assets
+        # Named after dev's head: release.yml finds them from the merge commit.
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ github.event.pull_request.head.sha }}
+          path: dist/release/
+          retention-days: 30
+          if-no-files-found: error

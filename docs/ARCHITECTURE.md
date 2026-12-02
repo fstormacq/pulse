@@ -186,9 +186,11 @@ At every sensor read, the daemon: reads a snapshot â†’ checks the safety guard â
 | `scripts/package.sh` | The release assets and their checksums in `dist/release/`. |
 | `scripts/readme-images.sh` (`make readme-images`) | Regenerates the README's screenshots, light and dark, from `PulseSnapshots`, and checks that each has both versions. |
 | `scripts/update-tap.sh`, `packaging/homebrew/` | The cask and formula templates, rendered into the tap for a version. |
-| `.github/workflows/ci.yml` | Build and tests of both packages. |
-| `.github/workflows/release.yml` | The release on every push to `main` (preview only on pull requests). |
-| `.github/workflows/pr-title.yml` | Checks that a pull request's title follows the commit convention. |
+| `.github/workflows/pr-dev.yml` | Pull requests into `dev`: the tests of both packages, the only ones a change gets (skipped for documentation only). |
+| `.github/workflows/pr-title.yml` | Pull requests into `dev`: checks that the title follows the commit convention. |
+| `.github/workflows/pr-main.yml` | Pull requests from `dev` into `main`: builds the release assets once, as a preview. |
+| `.github/workflows/release.yml` | Every push to `main`: publishes the preview's assets and updates the tap, without rebuilding. |
+| `.github/workflows/cache.yml` | Keeps the SwiftPM cache of `dev` and `main`: rebuilds it on macOS only when it is missing. Pull requests only restore it. |
 | `scripts/hardware-campaign.sh`, `scripts/campaign/`, `scripts/test-safety-notification.sh`, `scripts/gamemode-probe.sh` | Hardware tests and probes, run by hand on a real Mac. |
 
 Pulse is signed ad hoc, without an Apple Developer account. The Homebrew cask removes the quarantine attribute after installing, so Gatekeeper does not block the app. The daemon runs from a root-owned copy that no upgrade replaces, which is why the app and the CLI replace it themselves after an upgrade (`UpdateCenter`, `DaemonAutoUpdate`).
