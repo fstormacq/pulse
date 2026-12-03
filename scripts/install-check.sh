@@ -144,7 +144,8 @@ t_migrate() {
         record "$id" "$title" skip "no classic service running: install Pulse 1.2.0 and its service first (brew install --cask fstormacq/tap/pulse@1.2.0, or its zip, then Install…)"
         return
     fi
-    local classic_version; classic_version="$("$CLASSIC_HELPER" --version 2>/dev/null || echo "?")"
+    # The app that installed it: a 1.2.0 helper has no --version, it would start serving.
+    local classic_version; classic_version="$(defaults read "$TARGET/Contents/Info" CFBundleShortVersionString 2>/dev/null || echo "?")"
     local config_before; config_before="$(shasum /etc/pulse/config.toml 2>/dev/null | cut -d' ' -f1)"
     install_app "$VERSION_A"
     ask "Pulse opens Settings › Service with the explanation in a sheet (or: popover › “Move fan control into Pulse”). Read it, click Continue."
