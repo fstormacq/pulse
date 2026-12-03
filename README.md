@@ -55,7 +55,7 @@ To have Pulse start with your Mac, turn on **Open Pulse at login** in Settings �
 
 Pulse needs administrator approval once, because only root can set fan speeds. Here is every window you will see, so none of them comes as a surprise:
 
-1. **A Pulse window** explains what is installed and what comes next. Nothing happens until you click **Continue**.
+1. **Pulse Settings opens at Service** and explains, in a sheet, what is installed and what comes next. Nothing happens until you click **Continue**.
 2. **A notification, "App Background Activity"**: *"Pulse" can run in the background for all users*. Click it, or let Pulse open System Settings for you.
 3. **System Settings › General › Login Items**: turn **Pulse** on, then confirm with Touch ID or your password. The window says *Login Items is trying to modify your system settings*: that's macOS asking you, not Pulse.
 
