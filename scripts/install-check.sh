@@ -16,7 +16,7 @@
 #   4  cli       the CLI sees the app's service and does not compete with it
 #   5  tamper    the launcher refuses a pulsed that is not signed with the certificate
 #   6  handback  scripts/handback-check.sh with the app's service
-#   7  moved     Pulse.app moved after its service was approved: restart, then recovery
+#   7  moved     Pulse.app moved after its service was approved: Pulse follows it by itself
 #
 # The app under test replaces $TARGET (default /Applications/Pulse.app; set
 # PULSE_TEST_APP to use another path). The builds are signed with the
@@ -71,6 +71,8 @@ installed_by() { "$PULSE" daemon status 2>/dev/null | sed -n 's/^  installed by:
 app_service_running() { daemon_running && [[ "$(installed_by)" == Pulse.app* ]]; }
 # The service runs from the app under test, not from a copy moved or deleted since.
 service_from_target() { app_service_running && [[ "$(installed_by)" == *"from $TARGET" ]]; }
+runs_from() { app_service_running && [[ "$(installed_by)" == *"from $1" ]]; }
+restarted_from() { runs_from "$1" && [[ -n "$(service_pid)" && "$(service_pid)" != "$2" ]]; }
 app_service_loaded() { launchctl print "system/$APP_SERVICE" >/dev/null 2>&1; }
 classic_loaded() { launchctl print "system/$CLASSIC" >/dev/null 2>&1; }
 classic_gone() { ! classic_loaded && [[ ! -e $CLASSIC_PLIST && ! -e $CLASSIC_HELPER ]]; }
@@ -269,32 +271,25 @@ t_moved() {
     mv "$TARGET" "$moved" || { record "$id" "$title" fail "could not move $TARGET"; return; }
     PULSE="$moved/Contents/Helpers/pulse"
     open "$moved"; poll 20 app_running
-    local survived=no; poll 10 app_service_running && survived=yes
+    info "No click expected: Pulse moves its service along by itself."
+    local followed=no; poll 30 runs_from "$moved" && followed=yes
+    local follow_took="$WAITED"
+    local pid; pid="$(service_pid)"
     ask "In Pulse › Settings › Service, click Restart."
     pause
-    local restarted=no; poll 30 app_service_running && restarted=yes
-    local exit_moved; exit_moved="$(last_exit)"
-    local recovered=n/a
-    if [[ $restarted == no ]]; then
-        ask "Settings › Service should say what is wrong and offer a fix. Note what it shows, then try it."
-        pause
-        recovered=no; poll 60 app_service_running && recovered=yes
-    fi
+    local restarted=no; poll 30 restarted_from "$moved" "$pid" && restarted=yes
     info "Putting Pulse back in ${TARGET}…"
     quit_app
     mv "$moved" "$TARGET" || { record "$id" "$title" fail "could not move $moved back to $TARGET"; return; }
+    rmdir "$HOME/Applications" 2>/dev/null
     PULSE="$pulse_at_target"
     open "$TARGET"; poll 20 app_running
-    # The service may still run from the moved copy: it is registered there.
-    local back=no; poll 10 service_from_target && back=yes
-    if [[ $back == no ]]; then
-        info "The service still runs from: $(installed_by)"
-        ask "Pulse is back in $TARGET: in Settings › Service, click Restart, then follow what it offers."
-        pause
-        poll 60 service_from_target && back="after clicks"
-    fi
-    local notes="service kept running after the move: $survived; Restart from the moved app: $restarted (launchd last exit: ${exit_moved:-none}); fixed from the moved app: $recovered; running again from $TARGET: $back"
-    [[ $survived == yes && ( $restarted == yes || $recovered == yes ) && $back != no ]] && record "$id" "$title" ok "$notes" || record "$id" "$title" fail "$notes"
+    local back=no; poll 30 service_from_target && back=yes
+    local back_took="$WAITED"
+    ask "Did Pulse or macOS show any window or prompt during this scenario? (y/n)"
+    local prompt; read -r -p "    " prompt
+    local notes="followed the move by itself: $followed (${follow_took} s); Restart from the moved app: $restarted; followed back to $TARGET: $back (${back_took} s); prompt seen: ${prompt:-?}; launchd last exit: $(last_exit)"
+    [[ $followed == yes && $restarted == yes && $back == yes && $prompt != y* ]] && record "$id" "$title" ok "$notes" || record "$id" "$title" fail "$notes"
 }
 
 # MARK: Main
