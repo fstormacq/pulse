@@ -69,6 +69,8 @@ daemon_stopped() { ! daemon_running; }
 version_is() { [[ "$(daemon_version)" == "$1" ]]; }
 installed_by() { "$PULSE" daemon status 2>/dev/null | sed -n 's/^  installed by: //p'; }
 app_service_running() { daemon_running && [[ "$(installed_by)" == Pulse.app* ]]; }
+# The service runs from the app under test, not from a copy moved or deleted since.
+service_from_target() { app_service_running && [[ "$(installed_by)" == *"from $TARGET" ]]; }
 app_service_loaded() { launchctl print "system/$APP_SERVICE" >/dev/null 2>&1; }
 classic_loaded() { launchctl print "system/$CLASSIC" >/dev/null 2>&1; }
 classic_gone() { ! classic_loaded && [[ ! -e $CLASSIC_PLIST && ! -e $CLASSIC_HELPER ]]; }
@@ -192,8 +194,14 @@ t_update() {
     app_service_running || { record "$id" "$title" skip "the app's service does not run (scenario 2 first)"; return; }
     local same_launcher=no
     [[ "$(launcher_sha "$WORK/$VERSION_A/Pulse.app")" == "$(launcher_sha "$WORK/$VERSION_B/Pulse.app")" ]] && same_launcher=yes
+    if ! version_is "$VERSION_A"; then
+        # Same version on both sides would not restart anything: start from $VERSION_A.
+        info "Installing ${VERSION_A} first, so that ${VERSION_B} is a real update…"
+        install_app "$VERSION_A"
+        poll 60 version_is "$VERSION_A" || { record "$id" "$title" fail "the service did not move to $VERSION_A first ($(daemon_version))"; return; }
+    fi
     local before; before="$(service_pid)"
-    info "Installing $VERSION_B over $VERSION_A, like an update…"
+    info "Installing ${VERSION_B} over ${VERSION_A}, like an update…"
     local start; start="$(now)"
     install_app "$VERSION_B"
     info "No click expected: Pulse restarts its service by itself."
@@ -205,7 +213,7 @@ t_update() {
     ask "Did macOS show any approval, notification or password prompt? (y/n)"
     local prompt; read -r -p "    " prompt
     local notes="launcher identical in both builds: $same_launcher; service $VERSION_B running: $updated, ${took} s after the swap (pid $before → $after); registration $approval; prompt seen: ${prompt:-?}; last exit $(last_exit)"
-    [[ $same_launcher == yes && $updated == yes && $prompt != y* ]] && record "$id" "$title" ok "$notes" || record "$id" "$title" fail "$notes"
+    [[ $same_launcher == yes && $updated == yes && -n "$after" && "$after" != "$before" && $prompt != y* ]] && record "$id" "$title" ok "$notes" || record "$id" "$title" fail "$notes"
 }
 
 t_cli() {
@@ -277,14 +285,16 @@ t_moved() {
     mv "$moved" "$TARGET" || { record "$id" "$title" fail "could not move $moved back to $TARGET"; return; }
     PULSE="$pulse_at_target"
     open "$TARGET"; poll 20 app_running
-    local back=no; poll 60 app_service_running && back=yes
+    # The service may still run from the moved copy: it is registered there.
+    local back=no; poll 10 service_from_target && back=yes
     if [[ $back == no ]]; then
-        ask "Pulse is back in $TARGET but its service does not run: try Settings › Service (Restart or Approve Again…)."
+        info "The service still runs from: $(installed_by)"
+        ask "Pulse is back in $TARGET: in Settings › Service, click Restart, then follow what it offers."
         pause
-        poll 60 app_service_running && back="after a click"
+        poll 60 service_from_target && back="after clicks"
     fi
     local notes="service kept running after the move: $survived; Restart from the moved app: $restarted (launchd last exit: ${exit_moved:-none}); fixed from the moved app: $recovered; running again from $TARGET: $back"
-    [[ $survived == yes && ( $restarted == yes || $recovered == yes ) && $back == yes ]] && record "$id" "$title" ok "$notes" || record "$id" "$title" fail "$notes"
+    [[ $survived == yes && ( $restarted == yes || $recovered == yes ) && $back != no ]] && record "$id" "$title" ok "$notes" || record "$id" "$title" fail "$notes"
 }
 
 # MARK: Main
