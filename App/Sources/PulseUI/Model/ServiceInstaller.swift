@@ -12,7 +12,7 @@ public enum ServiceRegistration: String, Equatable, Sendable {
     case requiresApproval
     /// Approved: launchd runs it. Not a proof that it runs (see `ServiceStatus`).
     case enabled
-    /// This build has no service property list (an ad hoc development build).
+    /// This build has no service property list (a `swift run` build).
     case notFound
 }
 
@@ -59,11 +59,20 @@ public struct AppServiceRegistrar: ServiceRegistrar {
     private var service: SMAppService { .daemon(plistName: ProductIdentity.appServicePlistName) }
 
     public func status() -> ServiceRegistration {
-        switch service.status {
+        let plist = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Library/LaunchDaemons/\(ProductIdentity.appServicePlistName)")
+        return Self.registration(service.status, plistInBundle: FileManager.default.fileExists(atPath: plist.path))
+    }
+
+    /// macOS answers `.notFound` for a service it has never registered, even with
+    /// the property list in the bundle (measured on macOS 27): only a
+    /// bundle without it is really "not found".
+    static func registration(_ status: SMAppService.Status, plistInBundle: Bool) -> ServiceRegistration {
+        switch status {
         case .notRegistered: .notRegistered
         case .requiresApproval: .requiresApproval
         case .enabled: .enabled
-        case .notFound: .notFound
+        case .notFound: plistInBundle ? .notRegistered : .notFound
         @unknown default: .notRegistered
         }
     }

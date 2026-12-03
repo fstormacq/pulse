@@ -1,4 +1,5 @@
 import Foundation
+import ServiceManagement
 import SMCtlClient
 import SMCtlProtocol
 import Testing
@@ -228,5 +229,16 @@ struct NoAdministratorScriptTests {
         let plist = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Resources/Info.plist")
         #expect(!(try String(contentsOf: plist, encoding: .utf8)).contains("NSAppleEventsUsageDescription"))
+    }
+}
+
+/// macOS reports `.notFound` for a daemon it has never registered, plist or not.
+struct RegistrationStatusTests {
+    @Test func aNeverRegisteredServiceInABundleWithItsPlistCanBeInstalled() {
+        #expect(AppServiceRegistrar.registration(.notFound, plistInBundle: true) == .notRegistered)
+        #expect(AppServiceRegistrar.registration(.notFound, plistInBundle: false) == .notFound)
+        #expect(AppServiceRegistrar.registration(.enabled, plistInBundle: true) == .enabled)
+        #expect(AppServiceRegistrar.registration(.requiresApproval, plistInBundle: true) == .requiresApproval)
+        #expect(AppServiceRegistrar.registration(.notRegistered, plistInBundle: false) == .notRegistered)
     }
 }
