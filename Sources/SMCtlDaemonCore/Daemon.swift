@@ -133,13 +133,18 @@ struct FanConfig: Codable, Equatable, Sendable {
     var interval: Int
     /// Interval while on battery (Pulse); nil uses `interval` everywhere.
     var battery_interval: Int?
+    /// Pulse: curves run only while the app holds a fan lease. Set by the app
+    /// (unless "Keep curves running when Pulse is closed" is on); false, the
+    /// default, keeps smctl's behaviour for CLI-only setups.
+    var follow_app: Bool
 
     init(profile: String = "auto", curves: [FanCurveConfig] = [], interval: Int = SmctlDaemon.defaultSamplingInterval,
-         battery_interval: Int? = nil) {
+         battery_interval: Int? = nil, follow_app: Bool = false) {
         self.profile = profile
         self.curves = curves
         self.interval = SmctlDaemon.clampedSamplingInterval(interval)
         self.battery_interval = battery_interval.map(SmctlDaemon.clampedSamplingInterval)
+        self.follow_app = follow_app
     }
 
     // Defensive decoding — see BatteryConfig. The config file written by the daemon
@@ -155,6 +160,7 @@ struct FanConfig: Codable, Equatable, Sendable {
         )
         battery_interval = (try container.decodeLenientDoubleIfPresent(forKey: .battery_interval))
             .map { SmctlDaemon.clampedSamplingInterval(Int($0.rounded())) }
+        follow_app = try container.decodeIfPresent(Bool.self, forKey: .follow_app) ?? false
     }
 }
 
@@ -356,10 +362,14 @@ public final class SmctlDaemon: @unchecked Sendable {
     var capabilities = Capabilities()
     var ftstGate = FtstGateManager()
     var manualFanTargets: [Int: Double] = [:]
-    private var pendingFanRestores: Set<Int> = []
+    var pendingFanRestores: Set<Int> = []
     private var foregroundDischarge: ForegroundDischarge?
     var fanCurveEngines: [Int: FanCurveEngine] = [:]
+    /// A runtime override of `config.fan.profile`, never saved: "manual" for
+    /// direct targets, "auto" while curves are paused for want of a fan lease.
     var runtimeFanProfile: String?
+    /// Connections holding a fan lease (PulseFanLease.swift).
+    var fanLeaseHolders: Set<UUID> = []
     // Stateful: carries the safety latch across ticks; ceiling refreshed from config.
     var safetyGuard = FanSafetyGuard()
     // Pulse: cached per-tick state served by getTelemetry without extra SMC I/O.
@@ -434,6 +444,7 @@ public final class SmctlDaemon: @unchecked Sendable {
         self.configPath = configPath
         self.lastError = initialError
         reloadConfig()
+        queue.sync { pauseCurvesAtStartupLocked() }
     }
 
     public func start() {
@@ -1269,6 +1280,9 @@ public final class SmctlDaemon: @unchecked Sendable {
             logger.notice("Detected leftover manual fan state at startup; restoring fans to auto")
             do {
                 try restoreFansAutoLocked(indices: capabilities.fans.map(\.index), clearPolicy: true)
+                // clearPolicy dropped the runtime override: a saved curve that
+                // waits for the app's lease must keep waiting.
+                pauseCurvesAtStartupLocked()
             } catch {
                 // Likely an external fan tool re-asserting its own manual setting
                 // (e.g. Macs Fan Control); surface it — never swallow a failed restore.
@@ -1422,7 +1436,7 @@ public final class SmctlDaemon: @unchecked Sendable {
         [fan]
         profile = "\(config.fan.profile)"
         interval = \(config.fan.interval)
-        \(config.fan.battery_interval.map { "battery_interval = \($0)\n" } ?? "")
+        \(config.fan.battery_interval.map { "battery_interval = \($0)\n" } ?? "")\(config.fan.follow_app ? "follow_app = true\n" : "")
         [safety]
         temp_ceiling = \(FanSafetyGuard(configuredCeilingCelsius: config.safety.temp_ceiling).configuredCeilingCelsius)
         allow_below_minimum = \(config.safety.allow_below_minimum ? "true" : "false")
@@ -1522,7 +1536,7 @@ private func powerCallback(
 final class XPCService: NSObject, SMCtlDaemonXPCProtocol {
     let daemon: SmctlDaemon
     private weak var connection: NSXPCConnection?
-    private let owner: UUID
+    let owner: UUID
 
     init(daemon: SmctlDaemon, connection: NSXPCConnection, owner: UUID) {
         self.daemon = daemon
@@ -1684,8 +1698,16 @@ public final class ListenerDelegate: NSObject, NSXPCListenerDelegate {
         let daemon = self.daemon
         connection.exportedInterface = NSXPCInterface(with: PulseDaemonXPCProtocol.self)
         connection.exportedObject = XPCService(daemon: daemon, connection: connection, owner: owner)
-        connection.invalidationHandler = { [weak daemon] in daemon?.cancelForegroundDischarge(owner: owner) }
-        connection.interruptionHandler = { [weak daemon] in daemon?.cancelForegroundDischarge(owner: owner) }
+        // Whatever ends the connection (quit, crash, kill -9, the app trashed)
+        // ends what it owned: a foreground discharge and a fan lease.
+        connection.invalidationHandler = { [weak daemon] in
+            daemon?.cancelForegroundDischarge(owner: owner)
+            daemon?.fanLeaseConnectionEnded(owner: owner)
+        }
+        connection.interruptionHandler = { [weak daemon] in
+            daemon?.cancelForegroundDischarge(owner: owner)
+            daemon?.fanLeaseConnectionEnded(owner: owner)
+        }
         connection.resume()
         return true
     }

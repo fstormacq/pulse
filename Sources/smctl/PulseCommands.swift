@@ -91,6 +91,8 @@ struct StatusReport: Codable, Equatable {
     var conflicts: [FanControlConflict]
     /// Seconds between the daemon's sensor reads; nil without a daemon or from an older one.
     var samplingInterval: Int?
+    /// The saved profile, paused while no Pulse app holds the fan lease.
+    var pausedProfile: String?
 
     /// Daemon telemetry when reachable; otherwise a direct, read-only SMC snapshot.
     static func collect(client: DaemonClient, fallback: SensorReader?) -> StatusReport {
@@ -133,6 +135,7 @@ struct StatusReport: Codable, Equatable {
             power: telemetry.power, safety: telemetry.safety, conflicts: conflicts
         )
         samplingInterval = telemetry.currentSamplingInterval
+        pausedProfile = telemetry.fanLease?.pausedProfile
     }
 
     init(
@@ -170,6 +173,7 @@ struct StatusReport: Codable, Equatable {
         }
         out += "\(ProductIdentity.cliName) · \(daemonText)"
         if let profile { out += " · profile \(profile)" }
+        if let pausedProfile { out += " (\(pausedProfile) paused: Pulse is closed)" }
         if let samplingInterval { out += " · every \(samplingInterval) s" }
         out += "\n"
         if !daemon.running, let message = daemon.message {

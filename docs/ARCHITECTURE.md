@@ -102,11 +102,14 @@ Every method takes and returns JSON-encoded `Data` (`SMCtlProtocolCoding`), so a
 | `Daemon.swift` (smctl) | `SmctlDaemon`: config loading and atomic saving, timers, sleep and wake, battery policy, the XPC listener and `XPCService`, write authorization. |
 | `PulseFanCurves.swift` | Pulse's fan curve runtime: compiling shapes, running the active curve at each read, the write dead band, handing fans back to macOS at 0 %, telemetry, and the Pulse XPC methods. |
 | `PulseSampling.swift` | The configurable sensor interval (1–5 s, slower on battery, every second near the safety ceiling). |
+| `PulseFanLease.swift` | The app's fan lease: curves pause (fans back to macOS, saved profile kept) when the last app holding a lease disconnects, and at start until the app reconnects, when `[fan] follow_app` is set. |
 | `CodeSignPolicy.swift` | Client authorization: same Team ID for Developer ID builds; for ad hoc builds (Pulse's case), writes are allowed to root and administrator accounts. |
 | `Alerting.swift`, `PowerSourceTimeEstimate.swift`, `SentryReporting.swift` | smctl's alerts, battery estimates and optional crash reporting (off without a DSN). |
 | `smctld/main.swift` | A logic-free entry point that starts `SmctlDaemon`. |
 
-At every sensor read, the daemon: reads a snapshot → checks the safety guard → runs the active curve for each fan (`FanCurveEngine`) → writes a fan only when the target moved enough (the dead band) or macOS took the fan back. Exiting, crashing or being uninstalled hands the fans back to macOS (exit hooks, reconciliation at start).
+At every sensor read, the daemon: reads a snapshot → checks the safety guard → runs the active curve for each fan (`FanCurveEngine`) → writes a fan only when the target moved enough (the dead band) or macOS took the fan back. Stopping or being uninstalled hands the fans back to macOS (SIGTERM hook); after a crash, launchd restarts the daemon and the reconciliation at start hands back any fan left in manual mode that no curve should drive.
+
+**The fan lease.** The app, while it runs, holds a lease over its XPC connection (`setFanLease`). When the connection ends, whatever the cause (quit, crash, `kill -9`, the app trashed), the daemon's `invalidationHandler` drops the lease, and when no holder is left it hands every fan back to macOS without touching the saved profile: the pause is the runtime override `runtimeFanProfile = "auto"`. Taking the lease again resumes the curve. Telemetry reports the lease per connection (`TelemetryDTO.fanLease`), so the app notices a new connection (daemon restarted or upgraded) and takes it again; an older daemon has no `fanLease`, and the app then never sends the method. The CLI never takes a lease, and with *Keep curves running when Pulse is closed* the app gives it up (`follow_app = false`): curves then run without the app, as before.
 
 ### `smctl`: the CLI (`pulse`)
 
@@ -190,7 +193,7 @@ At every sensor read, the daemon: reads a snapshot → checks the safety guard �
 | `.github/workflows/pr-title.yml` | Pull requests into `dev`: checks that the title follows the commit convention. |
 | `.github/workflows/pr-main.yml` | Pull requests from `dev` into `main`: builds the release assets once, as a preview. |
 | `.github/workflows/release.yml` | Every push to `main`: publishes the preview's assets and updates the tap, without rebuilding. |
-| `scripts/hardware-campaign.sh`, `scripts/campaign/`, `scripts/test-safety-notification.sh`, `scripts/gamemode-probe.sh` | Hardware tests and probes, run by hand on a real Mac. |
+| `scripts/hardware-campaign.sh`, `scripts/handback-check.sh`, `scripts/campaign/`, `scripts/test-safety-notification.sh`, `scripts/gamemode-probe.sh` | Hardware tests and probes, run by hand on a real Mac. |
 
 Pulse is signed ad hoc, without an Apple Developer account. The Homebrew cask removes the quarantine attribute after installing, so Gatekeeper does not block the app. The daemon runs from a root-owned copy that no upgrade replaces, which is why the app and the CLI replace it themselves after an upgrade (`UpdateCenter`, `DaemonAutoUpdate`).
 

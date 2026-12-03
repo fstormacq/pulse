@@ -74,8 +74,9 @@ Unit tests never touch the SMC: they run on fakes (`SampleService` in the app, a
 2. `pulse doctor --test-fans` checks that every fan obeys and hands them back.
 3. `pulse fan stress <profile>` (or **Stress Test…** in the app) heats the Mac under a curve and shows how the fans respond.
 4. `scripts/hardware-campaign.sh` runs the full campaign (install, profiles, sleep, `kill -9`, safety guard, reboot…) and writes a report in `docs/campaign/`.
+5. `scripts/handback-check.sh` checks that the fans go back to macOS when the app quits or is killed, when the service is killed, and when it is uninstalled, and measures how long each takes.
 
-Every fan write goes through the daemon's safety guard, and quitting or killing the daemon hands the fans back to macOS. Still, watch the temperatures while you test, and run `pulse fan auto` if anything looks wrong.
+Every fan write goes through the daemon's safety guard, stopping the daemon hands the fans back to macOS, and so does quitting the app (unless *Keep curves running when Pulse is closed* is on). Still, watch the temperatures while you test, and run `pulse fan auto` if anything looks wrong.
 
 Development builds are signed ad hoc, like releases: the daemon accepts writes from administrator accounts.
 

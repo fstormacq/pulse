@@ -181,12 +181,15 @@ The fan service updates itself: the next time Pulse starts, it asks for your pas
 ## How Pulse keeps your Mac safe
 
 - **A temperature guard you can't turn off.** If a sensor stays above 100 °C (110 °C for the chip's hot spots), or if no sensor can be read, Pulse hands the fans back to macOS and notifies you. Near the limit it reads the sensors every second.
-- **Nothing gets stuck.** Quitting Pulse, a crash or uninstalling all return the fans to macOS.
+- **Quitting gives the fans back.** When Pulse quits, crashes or is force quit, macOS takes the fans back, and your curve resumes when you open Pulse again. To keep a curve running without the app, turn on **Settings › Service › Keep curves running when Pulse is closed**. Curves set only with the `pulse` command keep running, as they always have.
+- **The service never leaves a fan behind.** When it stops or is uninstalled, it hands every fan back to macOS first. If it is killed, launchd restarts it, and it takes over again: your curve if one should run, macOS otherwise.
 - **One small privileged service.** Only `pulsed` writes to the hardware. The app and the `pulse` command ask it over XPC, and it checks every request.
 - **It degrades gracefully.** If a macOS update changes the hardware interface, fan control turns read-only and says so.
 - **It warns about other fan apps** (TG Pro, Macs Fan Control, Stats, …), which would fight over the fans.
 
 ## Uninstall
+
+Remove the service first, then the app:
 
 ```console
 $ sudo pulse daemon uninstall      # stops the service and hands the fans back to macOS
@@ -194,6 +197,10 @@ $ brew uninstall --cask fstormacq/tap/pulse      # or: brew uninstall fstormacq/
 ```
 
 Without Homebrew: **Settings › Service › Uninstall…**, then drag Pulse to the Trash.
+
+`brew uninstall --zap --cask fstormacq/tap/pulse` does both, and also deletes `/etc/pulse` and Pulse's preferences.
+
+If you trash Pulse or run `brew uninstall` without removing the service, the fans go back to macOS when Pulse quits, but the service stays installed, idle. Remove it with `sudo pulse daemon uninstall` if you still have the command, or reinstall Pulse and use **Settings › Service › Uninstall…**. With **Keep curves running when Pulse is closed** on, the service keeps applying your curve until you remove it.
 
 ## Help
 

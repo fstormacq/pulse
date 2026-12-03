@@ -259,6 +259,18 @@ struct ServiceSettings: View {
     @State private var working = false
     @State private var message: String?
     @State private var cliLink = ServiceInstaller.installedCLILink
+    @AppStorage(SettingsKey.keepCurvesRunning) private var keepCurvesRunning = false
+
+    /// What happens to the fans when Pulse quits, as it is right now.
+    private var keepRunningHelp: String {
+        if !store.daemonState.isConnected { return "Available once the service is running." }
+        if !store.fanLeaseSupported {
+            return "This version of the service always keeps them running. Reinstall it to give the fans back to macOS when Pulse quits."
+        }
+        return keepCurvesRunning
+            ? "The service keeps applying your curve after you quit Pulse, until you choose Auto."
+            : "When you quit Pulse, macOS takes the fans back. Your curve resumes when you open Pulse."
+    }
 
     var body: some View {
         Form {
@@ -274,9 +286,18 @@ struct ServiceSettings: View {
                         Text("Checking…").foregroundStyle(.secondary)
                     }
                 }
-                Text("A small privileged service applies fan profiles, even while the app is closed. It hands fans back to macOS if anything goes wrong.")
+                Text("A small privileged service applies fan profiles. It hands fans back to macOS if anything goes wrong.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                // An older service always keeps curves running: show it as on.
+                Toggle(isOn: store.daemonState.isConnected && !store.fanLeaseSupported ? .constant(true) : $keepCurvesRunning) {
+                    Text("Keep curves running when Pulse is closed")
+                    Text(keepRunningHelp)
+                }
+                .disabled(!store.fanLeaseSupported)
+                .onChange(of: keepCurvesRunning) {
+                    Task { await store.fanLeaseSettingChanged() }
+                }
                 HStack {
                     Button(store.daemonState.isConnected ? "Reinstall…" : "Install…") {
                         run { try ServiceInstaller.installDaemon() }

@@ -214,6 +214,16 @@ final class PulseCommandsTests: XCTestCase {
         XCTAssertTrue(report.humanDescription.contains("0% · fan stopped by Pulse"), report.humanDescription)
     }
 
+    func testStatusSaysWhenTheCurveWaitsForTheApp() {
+        let telemetry = TelemetryDTO(
+            timestamp: Date(), daemonVersion: "0.3.0", profile: "auto", temperatures: [], fans: [], curve: [], power: [],
+            safety: SafetyStateDTO(latched: false, ceilingCelsius: 100, lastTripReason: nil), lastError: nil,
+            fanLease: FanLeaseDTO(held: false, followsApp: true, holders: 0, pausedProfile: "balanced")
+        )
+        let report = StatusReport(telemetry: telemetry, daemon: .init(running: true, version: "0.3.0", message: nil), conflicts: [])
+        XCTAssertTrue(report.humanDescription.contains("profile auto (balanced paused: Pulse is closed)"), report.humanDescription)
+    }
+
     func testStatusTextFlagsLatchedSafetyAndRunningConflicts() {
         let report = StatusReport(
             timestamp: Date(), daemon: .init(running: true, version: "0.2.4", message: nil), profile: "balanced",

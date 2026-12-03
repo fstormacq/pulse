@@ -400,7 +400,9 @@ extension SmctlDaemon {
             guard let index = config.fan.curves.firstIndex(where: { $0.name == name }) else {
                 throw DaemonError.unsupported("Fan curve '\(name)' is not configured.")
             }
-            let wasActive = currentFanProfileLocked() == name
+            // Also when paused for want of a fan lease: the saved profile must
+            // not name a curve that no longer exists.
+            let wasActive = currentFanProfileLocked() == name || config.fan.profile == name
             if wasActive {
                 // Hand control back to the system before the curve disappears.
                 try restoreFansAutoLocked(indices: capabilities.fans.map(\.index))
@@ -419,7 +421,8 @@ extension SmctlDaemon {
         }
     }
 
-    func telemetry() -> TelemetryDTO {
+    /// `leaseOwner`: the asking connection, to report whether it holds the fan lease.
+    func telemetry(leaseOwner: UUID? = nil) -> TelemetryDTO {
         queue.sync {
             let snapshot = freshSnapshotLocked()
             let profile = currentFanProfileLocked()
@@ -464,7 +467,8 @@ extension SmctlDaemon {
                 samplingInterval: config.fan.interval,
                 batterySamplingInterval: config.fan.battery_interval,
                 onBattery: onBattery,
-                latestVersion: latestKnownVersion
+                latestVersion: latestKnownVersion,
+                fanLease: fanLeaseLocked(owner: leaseOwner)
             )
         }
     }
@@ -474,7 +478,7 @@ extension SmctlDaemon {
 
 extension XPCService: PulseDaemonXPCProtocol {
     func getTelemetry(withReply reply: @escaping (Data?, String?) -> Void) {
-        send(daemon.telemetry(), reply)
+        send(daemon.telemetry(leaseOwner: owner), reply)
     }
 
     func listFanCurves(withReply reply: @escaping (Data?, String?) -> Void) {
