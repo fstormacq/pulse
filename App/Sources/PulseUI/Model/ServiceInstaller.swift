@@ -57,6 +57,12 @@ public protocol ServiceRegistrar: Sendable {
     /// macOS) and forgets the approval. No password.
     func unregister() async throws
     func openLoginItems()
+    /// launchd gave up launching the approved service (`spawn failed`).
+    func launchFailed() -> Bool
+}
+
+extension ServiceRegistrar {
+    public func launchFailed() -> Bool { false }
 }
 
 /// The real one: `SMAppService.daemon` with the property list in
@@ -102,6 +108,32 @@ public struct AppServiceRegistrar: ServiceRegistrar {
 
     public func openLoginItems() {
         SMAppService.openSystemSettingsLoginItems()
+    }
+
+    /// `launchctl print` needs no root for the system domain. Measured after
+    /// moving Pulse.app: "spawn failed" 2 s after a restart, where waiting for
+    /// the start grace took 20.
+    public func launchFailed() -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        process.arguments = ["print", "system/\(ProductIdentity.appServiceLabel)"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            return false
+        }
+        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        return Self.spawnFailed(in: output)
+    }
+
+    static func spawnFailed(in launchctlPrint: String) -> Bool {
+        launchctlPrint.split(separator: "\n").contains {
+            $0.trimmingCharacters(in: .whitespaces) == "job state = spawn failed"
+        }
     }
 }
 

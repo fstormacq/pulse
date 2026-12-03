@@ -154,6 +154,30 @@ struct ServiceSetupTests {
         #expect(registrar.log == ["register"], "nothing was forgotten: no reason to wait")
     }
 
+    /// Seen after moving Pulse.app: launchd gave up after 2 s, Pulse said
+    /// "Starting" for 20 more before offering Approve Again.
+    @Test func aServiceLaunchdCannotLaunchIsNotRespondingAtOnce() {
+        let registrar = FixedRegistrar(.enabled)
+        let setup = ServiceSetup(registrar: registrar)
+        let start = Date()
+        setup.observe(daemon: unavailable, service: nil, now: start)
+        #expect(setup.status == .starting)
+        registrar.setLaunchFails(true)
+        setup.observe(daemon: unavailable, service: nil, now: start.addingTimeInterval(3))
+        #expect(setup.status == .notResponding)
+        #expect(setup.suggestedExplainer == .reapprove)
+    }
+
+    @Test func launchdsSpawnFailureIsReadFromItsOwnWords() {
+        let failed = "system/com.stormacq.pulse.service = {\n\tstate = spawn scheduled\n\tlast exit code = 78: EX_CONFIG\n\tjob state = spawn failed\n}"
+        let refusedByTheLauncher = "system/com.stormacq.pulse.service = {\n\tstate = spawn scheduled\n\tlast exit code = 78: EX_CONFIG\n}"
+        let running = "system/com.stormacq.pulse.service = {\n\tstate = running\n\tjob state = running\n}"
+        #expect(AppServiceRegistrar.spawnFailed(in: failed))
+        #expect(!AppServiceRegistrar.spawnFailed(in: refusedByTheLauncher), "a refused pulsed is not fixed by approving again")
+        #expect(!AppServiceRegistrar.spawnFailed(in: running))
+        #expect(!AppServiceRegistrar.spawnFailed(in: ""))
+    }
+
     @Test func movingAClassicInstallRegistersTheAppService() async {
         let registrar = FixedRegistrar(.notRegistered)
         let setup = ServiceSetup(registrar: registrar)

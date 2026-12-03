@@ -37,8 +37,10 @@ public enum ServiceStatus: Equatable, Sendable {
     /// How long an approved service may take to answer before it counts as not responding.
     static let startGrace: TimeInterval = 20
 
+    /// `launchFailed`: launchd gave up launching it (`job state = spawn failed`,
+    /// for example Pulse.app moved since the approval): no need to wait.
     static func derive(registration: ServiceRegistration?, daemon: DaemonState, kind: DaemonServiceKind?,
-                       enabledFor: TimeInterval?) -> ServiceStatus {
+                       enabledFor: TimeInterval?, launchFailed: Bool = false) -> ServiceStatus {
         switch daemon {
         case .connecting:
             return .checking
@@ -51,7 +53,7 @@ public enum ServiceStatus: Equatable, Sendable {
         case .unavailable:
             switch registration {
             case .requiresApproval: return .awaitingApproval
-            case .enabled: return (enabledFor ?? 0) < startGrace ? .starting : .notResponding
+            case .enabled: return launchFailed || (enabledFor ?? 0) >= startGrace ? .notResponding : .starting
             case .notFound: return .unavailable
             case .notRegistered, nil: return .notInstalled
             }
@@ -87,6 +89,8 @@ public final class ServiceSetup {
     @ObservationIgnored private var enabledSince: Date?
     @ObservationIgnored private var lastRegistrationCheck: Date?
     static let classicCheckInterval: TimeInterval = 10
+    static let launchCheckInterval: TimeInterval = 2
+    @ObservationIgnored private var lastLaunchCheck: (at: Date, failed: Bool)?
     /// Set once the move from a classic install was offered unasked.
     static let migrationOfferedKey = "serviceMigrationOffered"
     /// Where that is remembered; nil never offers unasked (previews, snapshots).
@@ -127,12 +131,24 @@ public final class ServiceSetup {
             enabledSince = nil
         }
         let next = ServiceStatus.derive(registration: registration, daemon: daemon, kind: kind,
-                                        enabledFor: enabledSince.map { now.timeIntervalSince($0) })
+                                        enabledFor: enabledSince.map { now.timeIntervalSince($0) },
+                                        launchFailed: enabledSince != nil && launchFailed(now: now))
         if registration != self.registration { self.registration = registration }
         if next != status { status = next }
         let running = daemon.isConnected ? (service ?? DaemonServiceDTO(kind: .classic)) : nil
         if running != self.service { self.service = running }
         offerMigrationOnce()
+    }
+
+    /// Asks launchd at most every `launchCheckInterval`, and only while an
+    /// approved service does not answer.
+    private func launchFailed(now: Date) -> Bool {
+        if let lastLaunchCheck, now.timeIntervalSince(lastLaunchCheck.at) < Self.launchCheckInterval {
+            return lastLaunchCheck.failed
+        }
+        let failed = registrar.launchFailed()
+        lastLaunchCheck = (now, failed)
+        return failed
     }
 
     /// Pulse 1.2 and earlier installed the service with an administrator script,
@@ -204,6 +220,7 @@ public final class ServiceSetup {
         switch result {
         case .success(let registration):
             self.registration = registration
+            lastLaunchCheck = nil
             if registration == .requiresApproval { registrar.openLoginItems() }
         case .failure(let failure):
             error = "macOS did not register the service: \(failure.localizedDescription)"
@@ -327,6 +344,10 @@ public final class FixedRegistrar: ServiceRegistrar, @unchecked Sendable {
     public var log: [String] { lock.withLock { calls } }
 
     public func set(_ registration: ServiceRegistration) { lock.withLock { state = registration } }
+    private var spawnFails = false
+    /// Plays launchd giving up on the service (Pulse.app moved since the approval).
+    public func setLaunchFails(_ fails: Bool) { lock.withLock { spawnFails = fails } }
+    public func launchFailed() -> Bool { lock.withLock { spawnFails } }
     public func status() -> ServiceRegistration { lock.withLock { state } }
 
     public func register() throws {
