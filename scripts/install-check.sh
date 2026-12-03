@@ -118,7 +118,7 @@ record() {
 build() { # version → $WORK/<version>/Pulse.app
     local version=$1
     [[ -d "$WORK/$version/Pulse.app" ]] && return 0
-    info "Building Pulse $version…"
+    info "Building Pulse ${version}…"
     "$ROOT/scripts/set-version.sh" "$version" >/dev/null || return 1
     "$ROOT/scripts/build-app.sh" > "$WORK/build-$version.log" 2>&1 || { echo "build failed: $WORK/build-$version.log" >&2; return 1; }
     mkdir -p "$WORK/$version"
