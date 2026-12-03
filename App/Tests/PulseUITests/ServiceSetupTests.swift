@@ -242,3 +242,21 @@ struct RegistrationStatusTests {
         #expect(AppServiceRegistrar.registration(.notRegistered, plistInBundle: false) == .notRegistered)
     }
 }
+
+/// `terminate` called from a task hangs: Pulse answers `.terminateLater` and
+/// replies from another main-actor task (seen after "Uninstall Pulse Completely").
+struct QuitFromATaskTests {
+    @Test func nothingTerminatesFromInsideATask() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources")
+        let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+        var offenders: [String] = []
+        for case let file as URL in files where file.pathExtension == "swift" {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            if text.range(of: #"Task\s*\{[^}]*\.terminate\("#, options: .regularExpression) != nil {
+                offenders.append(file.lastPathComponent)
+            }
+        }
+        #expect(offenders.isEmpty, "terminate from a task: \(offenders)")
+    }
+}

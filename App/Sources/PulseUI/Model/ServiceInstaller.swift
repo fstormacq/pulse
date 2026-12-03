@@ -31,12 +31,20 @@ public enum AppRemoval {
         }
         let bundle = Bundle.main.bundleURL
         guard bundle.pathExtension == "app" else {
-            NSApplication.shared.terminate(nil)
+            quit()
             return
         }
         NSWorkspace.shared.recycle([bundle]) { _, _ in
-            Task { @MainActor in NSApplication.shared.terminate(nil) }
+            Task { @MainActor in quit() }
         }
+    }
+
+    /// Quits from the next turn of the run loop. Called from a task, `terminate`
+    /// would wait for `applicationShouldTerminate`'s `.terminateLater`, whose
+    /// reply comes from another main-actor task, which cannot run while this
+    /// one waits: the app would hang in the menu bar.
+    static func quit() {
+        NSApplication.shared.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
     }
 }
 
