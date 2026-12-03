@@ -137,14 +137,18 @@ struct FanConfig: Codable, Equatable, Sendable {
     /// (unless "Keep curves running when Pulse is closed" is on); false, the
     /// default, keeps smctl's behaviour for CLI-only setups.
     var follow_app: Bool
+    /// Pulse: the profile a stress test replaced while its profile under test
+    /// is saved; put back at start if the run never restored it (crash).
+    var restore_profile: String?
 
     init(profile: String = "auto", curves: [FanCurveConfig] = [], interval: Int = SmctlDaemon.defaultSamplingInterval,
-         battery_interval: Int? = nil, follow_app: Bool = false) {
+         battery_interval: Int? = nil, follow_app: Bool = false, restore_profile: String? = nil) {
         self.profile = profile
         self.curves = curves
         self.interval = SmctlDaemon.clampedSamplingInterval(interval)
         self.battery_interval = battery_interval.map(SmctlDaemon.clampedSamplingInterval)
         self.follow_app = follow_app
+        self.restore_profile = restore_profile
     }
 
     // Defensive decoding — see BatteryConfig. The config file written by the daemon
@@ -161,6 +165,7 @@ struct FanConfig: Codable, Equatable, Sendable {
         battery_interval = (try container.decodeLenientDoubleIfPresent(forKey: .battery_interval))
             .map { SmctlDaemon.clampedSamplingInterval(Int($0.rounded())) }
         follow_app = try container.decodeIfPresent(Bool.self, forKey: .follow_app) ?? false
+        restore_profile = try container.decodeIfPresent(String.self, forKey: .restore_profile)
     }
 }
 
@@ -370,6 +375,9 @@ public final class SmctlDaemon: @unchecked Sendable {
     var runtimeFanProfile: String?
     /// Connections holding a fan lease (PulseFanLease.swift).
     var fanLeaseHolders: Set<UUID> = []
+    /// A stress test's profile under test, and the profile it replaced
+    /// (PulseFanLease.swift).
+    var temporaryProfile: TemporaryProfile?
     // Stateful: carries the safety latch across ticks; ceiling refreshed from config.
     var safetyGuard = FanSafetyGuard()
     // Pulse: cached per-tick state served by getTelemetry without extra SMC I/O.
@@ -444,7 +452,10 @@ public final class SmctlDaemon: @unchecked Sendable {
         self.configPath = configPath
         self.lastError = initialError
         reloadConfig()
-        queue.sync { pauseCurvesAtStartupLocked() }
+        queue.sync {
+            restoreReplacedProfileAtStartupLocked()
+            pauseCurvesAtStartupLocked()
+        }
     }
 
     public func start() {
@@ -701,6 +712,8 @@ public final class SmctlDaemon: @unchecked Sendable {
         try queue.sync {
             try restoreFansAutoLocked(indices: index.map { [$0] } ?? capabilities.fans.map(\.index))
             if index == nil {
+                temporaryProfile = nil
+                config.fan.restore_profile = nil
                 config.fan.profile = "auto"
                 manualFanTargets.removeAll()
                 fanCurveEngines.removeAll()
@@ -715,9 +728,12 @@ public final class SmctlDaemon: @unchecked Sendable {
         }
     }
 
-    func setFanProfile(_ name: String) throws {
+    /// `temporaryFor`: a stress test's connection switching to the profile under
+    /// test; the replaced profile comes back if that connection ends first.
+    func setFanProfile(_ name: String, temporaryFor owner: UUID? = nil) throws {
         try queue.sync {
             let normalized = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let replaced = config.fan.profile
             if normalized == "auto" {
                 try restoreFansAutoLocked(indices: capabilities.fans.map(\.index))
                 manualFanTargets.removeAll()
@@ -734,6 +750,7 @@ public final class SmctlDaemon: @unchecked Sendable {
                 runtimeFanProfile = nil
             }
             config.fan.profile = normalized
+            noteTemporaryProfileLocked(owner: owner, replaced: replaced)
             try Self.writeConfig(config, path: configPath)
             evaluateFanSubsystemLocked()
         }
@@ -1436,7 +1453,7 @@ public final class SmctlDaemon: @unchecked Sendable {
         [fan]
         profile = "\(config.fan.profile)"
         interval = \(config.fan.interval)
-        \(config.fan.battery_interval.map { "battery_interval = \($0)\n" } ?? "")\(config.fan.follow_app ? "follow_app = true\n" : "")
+        \(config.fan.battery_interval.map { "battery_interval = \($0)\n" } ?? "")\(config.fan.follow_app ? "follow_app = true\n" : "")\(config.fan.restore_profile.map { "restore_profile = \(tomlString($0))\n" } ?? "")
         [safety]
         temp_ceiling = \(FanSafetyGuard(configuredCeilingCelsius: config.safety.temp_ceiling).configuredCeilingCelsius)
         allow_below_minimum = \(config.safety.allow_below_minimum ? "true" : "false")
@@ -1599,7 +1616,7 @@ final class XPCService: NSObject, SMCtlDaemonXPCProtocol {
     func setFanProfile(_ requestData: Data, withReply reply: @escaping (Data?, String?) -> Void) {
         doWrite(reply) {
             let request = try SMCtlProtocolCoding.decode(SetFanProfileRequestDTO.self, from: requestData)
-            try daemon.setFanProfile(request.name)
+            try daemon.setFanProfile(request.name, temporaryFor: request.temporary == true ? owner : nil)
         }
     }
 

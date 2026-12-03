@@ -18,7 +18,9 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # CLI unless `pulse` is on the PATH.
 APP="$(ps -o comm= -p "$(pgrep -x Pulse | head -1)" 2>/dev/null | sed -n 's|\(.*\.app\)/Contents/MacOS/Pulse$|\1|p')"
 [[ -n "$APP" ]] || APP="$ROOT/dist/Pulse.app"
-PULSE="$(command -v pulse || echo "$APP/Contents/Helpers/pulse")"
+# Always the app's own CLI: a `pulse` on the PATH (Homebrew) may be another
+# version and would reinstall its own service in test 11.
+PULSE="$APP/Contents/Helpers/pulse"
 MODEL="$(sysctl -n hw.model)"
 CHIP="$(sysctl -n machdep.cpu.brand_string)"
 MACOS="$(sw_vers -productVersion)"

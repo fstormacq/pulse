@@ -93,6 +93,8 @@ struct StatusReport: Codable, Equatable {
     var samplingInterval: Int?
     /// The saved profile, paused while no Pulse app holds the fan lease.
     var pausedProfile: String?
+    /// `[fan] follow_app`; nil without a daemon or from one that predates it.
+    var followsApp: Bool?
 
     /// Daemon telemetry when reachable; otherwise a direct, read-only SMC snapshot.
     static func collect(client: DaemonClient, fallback: SensorReader?) -> StatusReport {
@@ -136,6 +138,7 @@ struct StatusReport: Codable, Equatable {
         )
         samplingInterval = telemetry.currentSamplingInterval
         pausedProfile = telemetry.fanLease?.pausedProfile
+        followsApp = telemetry.fanLease?.followsApp
     }
 
     init(
@@ -178,6 +181,11 @@ struct StatusReport: Codable, Equatable {
         out += "\n"
         if !daemon.running, let message = daemon.message {
             out += "  \(message)\n"
+        }
+        if let followsApp {
+            out += followsApp
+                ? "  Curves run only while Pulse is open (pulse fan follow-app off keeps them running).\n"
+                : "  Curves keep running when Pulse is closed (pulse fan follow-app).\n"
         }
 
         out += "\nTemperatures\n"
@@ -330,7 +338,8 @@ struct FanStress: ParsableCommand {
         guard !initial.fans.isEmpty else { throw ValidationError("This Mac has no fan: there is nothing to tune.") }
 
         let plan = StressPlan(loadSeconds: load, coolSeconds: cool, settleSeconds: settle, load: cpuOnly ? .cpu : .cpuAndGPU)
-        let runner = StressRunner(telemetry: { try client.getTelemetry() }, activate: { try client.setFanProfile($0) })
+        let runner = StressRunner(telemetry: { try client.getTelemetry() }, activate: { try client.setFanProfile($0) },
+                                  activateUnderTest: { try client.setFanProfile($0, temporary: true) })
         // Ctrl-C stops the run; the runner then stops the load and restores the profile.
         signal(SIGINT, SIG_IGN)
         let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())

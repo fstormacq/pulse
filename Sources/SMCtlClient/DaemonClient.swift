@@ -104,8 +104,9 @@ public final class DaemonClient {
         }
     }
 
-    public func setFanProfile(_ name: String) throws {
-        let data = try SMCtlProtocolCoding.encode(SetFanProfileRequestDTO(name: name))
+    /// `temporary`: a stress test's profile under test (see `SetFanProfileRequestDTO`).
+    public func setFanProfile(_ name: String, temporary: Bool = false) throws {
+        let data = try SMCtlProtocolCoding.encode(SetFanProfileRequestDTO(name: name, temporary: temporary ? true : nil))
         let _: EmptyResponseDTO = try call { proxy, reply in
             proxy.setFanProfile(data, withReply: reply)
         }

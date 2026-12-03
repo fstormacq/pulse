@@ -149,6 +149,7 @@ public final class SampleService: PulseService, @unchecked Sendable {
             case .hold: leaseHeld = true; followsApp = true
             case .release: leaseHeld = false
             case .keepRunning: leaseHeld = false; followsApp = false
+            case .followApp: followsApp = true
             }
         }
     }

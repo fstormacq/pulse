@@ -102,7 +102,7 @@ Every method takes and returns JSON-encoded `Data` (`SMCtlProtocolCoding`), so a
 | `Daemon.swift` (smctl) | `SmctlDaemon`: config loading and atomic saving, timers, sleep and wake, battery policy, the XPC listener and `XPCService`, write authorization. |
 | `PulseFanCurves.swift` | Pulse's fan curve runtime: compiling shapes, running the active curve at each read, the write dead band, handing fans back to macOS at 0 %, telemetry, and the Pulse XPC methods. |
 | `PulseSampling.swift` | The configurable sensor interval (1–5 s, slower on battery, every second near the safety ceiling). |
-| `PulseFanLease.swift` | The app's fan lease: curves pause (fans back to macOS, saved profile kept) when the last app holding a lease disconnects, and at start until the app reconnects, when `[fan] follow_app` is set. |
+| `PulseFanLease.swift` | The app's fan lease: curves pause (fans back to macOS, saved profile kept) when the last app holding a lease disconnects, and at start until the app reconnects, when `[fan] follow_app` is set (`pulse fan follow-app`). Also puts back the profile a stress test replaced when its connection ends or at start (`[fan] restore_profile`). |
 | `CodeSignPolicy.swift` | Client authorization: same Team ID for Developer ID builds; for ad hoc builds (Pulse's case), writes are allowed to root and administrator accounts. |
 | `Alerting.swift`, `PowerSourceTimeEstimate.swift`, `SentryReporting.swift` | smctl's alerts, battery estimates and optional crash reporting (off without a DSN). |
 | `smctld/main.swift` | A logic-free entry point that starts `SmctlDaemon`. |

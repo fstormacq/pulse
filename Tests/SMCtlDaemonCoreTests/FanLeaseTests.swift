@@ -212,6 +212,118 @@ final class FanLeaseTests: XCTestCase {
         XCTAssertEqual(modes(backend), [0, 0])
     }
 
+    // MARK: follow_app from the CLI
+
+    func testFollowAppOnPausesACurveTheCLIStarted() throws {
+        let (backend, daemon) = makeDaemon(celsius: 70)
+        try daemon.upsertFanCurve(flat, activate: true)
+        XCTAssertEqual(modes(backend), [1, 1])
+
+        try daemon.setFanLease(.followApp, owner: cli)
+
+        XCTAssertEqual(modes(backend), [0, 0], "no app holds the lease")
+        XCTAssertTrue(reloadedConfig().fan.follow_app)
+        XCTAssertEqual(daemon.telemetry().fanLease?.pausedProfile, "flat")
+        XCTAssertEqual(daemon.telemetry().fanLease?.holders, 0, "the CLI takes no lease")
+    }
+
+    func testFollowAppOffFromTheCLIEndsTheStickyPause() throws {
+        let (backend, daemon) = makeDaemon(celsius: 70)
+        try daemon.setFanLease(.hold, owner: app)
+        try daemon.upsertFanCurve(flat, activate: true)
+        disconnect(app, from: daemon)  // the app was trashed
+
+        try daemon.setFanLease(.keepRunning, owner: cli)
+
+        XCTAssertEqual(modes(backend), [1, 1])
+        let restarted = makeDaemon(celsius: 70, backend: backend)
+        restarted.daemon.queue.sync { restarted.daemon.reconcileFanStartupLocked() }
+        XCTAssertEqual(modes(backend), [1, 1], "and the curve survives a restart")
+    }
+
+    // MARK: Stress test cut short
+
+    func testAStressTestKilledWithTheAppPutsTheReplacedProfileBack() throws {
+        let (backend, daemon) = makeDaemon(celsius: 70)
+        try daemon.setFanLease(.hold, owner: app)
+        try daemon.upsertFanCurve(flat, activate: true)
+        try daemon.setFanProfile("performance", temporaryFor: app)
+        XCTAssertTrue(try String(contentsOfFile: configPath, encoding: .utf8).contains("restore_profile = \"flat\""),
+                      "saved in case the daemon dies too")
+
+        disconnect(app, from: daemon)
+
+        XCTAssertEqual(modes(backend), [0, 0])
+        let config = reloadedConfig()
+        XCTAssertEqual(config.fan.profile, "flat", "not the profile under test")
+        XCTAssertNil(config.fan.restore_profile)
+        try daemon.setFanLease(.hold, owner: UUID())
+        XCTAssertEqual(try XCTUnwrap(backend.float("F0Tg")), 2950, accuracy: 0.5, "Flat resumes, not Performance")
+    }
+
+    func testAStressTestThatFinishesForgetsTheReplacedProfile() throws {
+        let (_, daemon) = makeDaemon(celsius: 70)
+        try daemon.setFanLease(.hold, owner: app)
+        try daemon.upsertFanCurve(flat, activate: true)
+        try daemon.setFanProfile("performance", temporaryFor: app)
+        try daemon.setFanProfile("silent", temporaryFor: app)
+        XCTAssertEqual(daemon.temporaryProfile?.previous, "flat", "a second profile under test keeps the original")
+        try daemon.setFanProfile("flat")  // the run restores it
+
+        disconnect(app, from: daemon)
+
+        XCTAssertEqual(reloadedConfig().fan.profile, "flat")
+        XCTAssertNil(daemon.temporaryProfile)
+        XCTAssertNil(reloadedConfig().fan.restore_profile)
+    }
+
+    func testAKilledCLIStressTestPutsTheCurveBackAndKeepsItRunning() throws {
+        let (backend, daemon) = makeDaemon(celsius: 70)
+        try daemon.upsertFanCurve(flat, activate: true)
+        try daemon.setFanProfile("performance", temporaryFor: cli)
+
+        disconnect(cli, from: daemon)
+
+        XCTAssertEqual(daemon.config.fan.profile, "flat")
+        XCTAssertEqual(modes(backend), [1, 1], "no lease involved: the curve runs on")
+        XCTAssertEqual(try XCTUnwrap(backend.float("F0Tg")), 2950, accuracy: 0.5)
+    }
+
+    func testADaemonRestartedMidStressTestStartsOnTheReplacedProfile() throws {
+        let first = makeDaemon(celsius: 70)
+        try first.daemon.upsertFanCurve(flat, activate: true)
+        try first.daemon.setFanProfile("performance", temporaryFor: cli)
+
+        let restarted = makeDaemon(celsius: 70, backend: first.backend)
+
+        XCTAssertEqual(restarted.daemon.config.fan.profile, "flat")
+        XCTAssertNil(reloadedConfig().fan.restore_profile)
+        XCTAssertEqual(reloadedConfig().fan.profile, "flat")
+    }
+
+    func testAReplacedProfileDeletedMeanwhileFallsBackToAuto() throws {
+        let (backend, daemon) = makeDaemon(celsius: 70)
+        try daemon.upsertFanCurve(flat, activate: true)
+        try daemon.setFanProfile("performance", temporaryFor: cli)
+        try daemon.deleteFanCurve(named: "flat")
+
+        disconnect(cli, from: daemon)
+
+        XCTAssertEqual(reloadedConfig().fan.profile, "auto")
+        XCTAssertEqual(modes(backend), [0, 0])
+    }
+
+    func testChoosingAutoForgetsTheStressTest() throws {
+        let (_, daemon) = makeDaemon(celsius: 70)
+        try daemon.upsertFanCurve(flat, activate: true)
+        try daemon.setFanProfile("performance", temporaryFor: cli)
+        try daemon.setFanAuto(index: nil)
+
+        disconnect(cli, from: daemon)
+
+        XCTAssertEqual(reloadedConfig().fan.profile, "auto")
+    }
+
     // MARK: Safety guard
 
     func testTheSafetyGuardStaysQuietWhileTheCurveIsPaused() throws {
@@ -352,6 +464,7 @@ final class FanLeaseTests: XCTestCase {
         ["F0Md", "F1Md"].map { backend.values[$0]?.first ?? 255 }
     }
 
+    /// What a new daemon starts with (it may apply `restore_profile` and save).
     private func reloadedConfig() -> DaemonConfig {
         makeDaemon().daemon.config
     }

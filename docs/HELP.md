@@ -18,7 +18,9 @@ A small background service, installed from **Settings › Service**, reads the t
 
 **When Pulse is closed**, macOS drives the fans. Quitting Pulse hands them back at once; if Pulse crashes or is force quit, the service notices that it is gone and does the same. Your profile is kept: it resumes when you open Pulse again, and `pulse status` shows it as paused meanwhile.
 
-To keep your curve running without the app (on a Mac you mostly reach over SSH, for example), turn on **Settings › Service › Keep curves running when Pulse is closed**. Profiles chosen only with the `pulse` command, on a Mac where the app has never run, always keep running.
+To keep your curve running without the app (on a Mac you mostly reach over SSH, for example), turn on **Settings › Service › Keep curves running when Pulse is closed**. From Terminal, `pulse fan follow-app off` does the same and `pulse fan follow-app on` turns it back; `pulse fan follow-app` and `pulse status` show the current choice. While Pulse is open, its setting wins. Profiles chosen only with the `pulse` command, on a Mac where the app has never run, always keep running.
+
+If Pulse or the service stops in the middle of a stress test, the profile the test replaced comes back, not the one under test.
 
 If the service is killed, launchd restarts it. It then hands back any fan left under control, and waits for Pulse before running your curve again (unless curves keep running when Pulse is closed).
 

@@ -19,6 +19,9 @@ public protocol PulseService: Sendable {
     /// Takes or gives up the fan lease on this service's connection. Only
     /// for a daemon whose telemetry reports `fanLease`.
     func setFanLease(_ action: FanLeaseAction) throws
+    /// Switches to a stress test's profile under test; the daemon puts the
+    /// replaced profile back if the app dies before the run restores it.
+    func activateForStressTest(profile: String) throws
 }
 
 extension PulseService {
@@ -28,6 +31,10 @@ extension PulseService {
 
     public func setFanLease(_ action: FanLeaseAction) throws {
         throw CocoaError(.featureUnsupported)
+    }
+
+    public func activateForStressTest(profile: String) throws {
+        try activate(profile: profile)
     }
 }
 
@@ -65,6 +72,7 @@ public final class DaemonPulseService: PulseService, @unchecked Sendable {
         try withClient { try $0.setSamplingInterval(seconds: seconds, onBattery: onBattery) }
     }
     public func setFanLease(_ action: FanLeaseAction) throws { try withClient { try $0.setFanLease(action) } }
+    public func activateForStressTest(profile: String) throws { try withClient { try $0.setFanProfile(profile, temporary: true) } }
 }
 
 /// Read-only fallback when the daemon is not installed: reads the SMC directly,

@@ -222,6 +222,28 @@ final class PulseCommandsTests: XCTestCase {
         )
         let report = StatusReport(telemetry: telemetry, daemon: .init(running: true, version: "0.3.0", message: nil), conflicts: [])
         XCTAssertTrue(report.humanDescription.contains("profile auto (balanced paused: Pulse is closed)"), report.humanDescription)
+        XCTAssertTrue(report.humanDescription.contains("Curves run only while Pulse is open (pulse fan follow-app off keeps them running)."),
+                      report.humanDescription)
+
+        var running = telemetry
+        running.fanLease = FanLeaseDTO(held: false, followsApp: false, holders: 0)
+        let cli = StatusReport(telemetry: running, daemon: .init(running: true, version: "0.3.0", message: nil), conflicts: [])
+        XCTAssertTrue(cli.humanDescription.contains("Curves keep running when Pulse is closed (pulse fan follow-app)."), cli.humanDescription)
+
+        running.fanLease = nil
+        let old = StatusReport(telemetry: running, daemon: .init(running: true, version: "1.2.0", message: nil), conflicts: [])
+        XCTAssertFalse(old.humanDescription.contains("Curves"), "nothing to say about an older daemon")
+    }
+
+    func testFollowAppParsesAndDescribesTheSetting() throws {
+        XCTAssertEqual(try FanFollowApp.parse(["on"]).parsed, true)
+        XCTAssertEqual(try FanFollowApp.parse(["OFF"]).parsed, false)
+        XCTAssertNil(try FanFollowApp.parse([]).parsed)
+        XCTAssertThrowsError(try FanFollowApp.parse(["maybe"]))
+
+        let paused = FanFollowApp.describe(FanLeaseDTO(held: false, followsApp: true, holders: 0, pausedProfile: "balanced"))
+        XCTAssertEqual(paused, "Curves run only while Pulse is open: macOS takes the fans back when it quits.\nPulse is closed: profile balanced is paused and macOS runs the fans.")
+        XCTAssertEqual(FanFollowApp.describe(FanLeaseDTO(held: false, followsApp: false, holders: 0)), "Curves keep running when Pulse is closed.")
     }
 
     func testStatusTextFlagsLatchedSafetyAndRunningConflicts() {

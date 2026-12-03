@@ -1,6 +1,7 @@
 #!/bin/bash
 # Fan handback check (step H). Run in Terminal, as yourself (not with sudo),
-# with Pulse.app open, the service installed from this build, and
+# with the Pulse.app under test open, the service installed from that same
+# build (sudo <app>/Contents/Helpers/pulse daemon install), and
 # "Keep curves running when Pulse is closed" off:
 #
 #   scripts/handback-check.sh             every scenario, in order
@@ -19,7 +20,9 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$(ps -o comm= -p "$(pgrep -x Pulse | head -1)" 2>/dev/null | sed -n 's|\(.*\.app\)/Contents/MacOS/Pulse$|\1|p')"
 [[ -n "$APP" ]] || APP="$ROOT/dist/Pulse.app"
-PULSE="$(command -v pulse || echo "$APP/Contents/Helpers/pulse")"
+# Always the app's own CLI: a `pulse` on the PATH (Homebrew) may be another
+# version, which cannot read the lease and would reinstall its own service.
+PULSE="$APP/Contents/Helpers/pulse"
 MODEL="$(sysctl -n hw.model)"
 CHIP="$(sysctl -n machdep.cpu.brand_string)"
 MACOS="$(sw_vers -productVersion)"
@@ -41,6 +44,9 @@ status() { "$PULSE" status --json 2>/dev/null | python3 -c "import json,sys; d=j
 now() { python3 -c 'import time; print("%.2f" % time.time())'; }
 elapsed() { python3 -c "print('%.1f' % ($(now) - $1))"; }
 daemon_pid() { pgrep -f "^$DAEMON_PATH" | head -1; }
+cli_version() { "$PULSE" --version 2>/dev/null; }
+daemon_version() { status 'd["daemon"].get("version")'; }
+same_version() { [[ "$(daemon_version)" == "$(cli_version)" ]]; }
 app_running() { pgrep -x Pulse >/dev/null; }
 app_stopped() { ! app_running; }
 fan_modes() { status '",".join(f["mode"] for f in d["fans"])'; }
@@ -77,7 +83,7 @@ init_results() {
 # Fan handback check: $MODEL
 
 - **Mac**: $MODEL, $CHIP, macOS $MACOS, fans: $(status 'len(d["fans"])')
-- **Pulse**: $("$PULSE" --version 2>/dev/null || echo "?"), service $(status 'd["daemon"].get("version")')
+- **Pulse**: $APP, CLI $(cli_version), service $(daemon_version)
 - **Test curve**: $CURVE (points 20 °C: 60 %, 105 °C: max)
 - **Start**: $(date '+%Y-%m-%d %H:%M:%S')
 
@@ -229,13 +235,14 @@ t_uninstall() {
     local reinstalled=no
     poll 20 daemon_running && reinstalled=yes
     if [[ $reinstalled == no ]]; then
-        # Never leave the Mac without its service: retry with the app's own CLI.
-        sudo "$APP/Contents/Helpers/pulse" daemon install >/dev/null 2>&1 && poll 20 daemon_running && reinstalled=yes
+        # Never leave the Mac without its service: one more try.
+        sudo "$PULSE" daemon install >/dev/null 2>&1 && poll 20 daemon_running && reinstalled=yes
     fi
     sleep 2
+    local version_after; version_after="$(daemon_version)"
     local profile_after; profile_after="$(status 'd.get("profile")')"
-    local notes="fans back to macOS: $back in ${handback} s (command included); service stopped: $stopped; still with macOS 5 s later: $still; reinstalled: $reinstalled, profile $profile_after"
-    if [[ $back == yes && $stopped == yes && $still == yes && $reinstalled == yes && $profile_after == auto ]]; then
+    local notes="fans back to macOS: $back in ${handback} s (command included); service stopped: $stopped; still with macOS 5 s later: $still; reinstalled: $reinstalled, version $version_after (CLI $(cli_version)), profile $profile_after"
+    if [[ $back == yes && $stopped == yes && $still == yes && $reinstalled == yes && $version_after == "$(cli_version)" && $profile_after == auto ]]; then
         record "$id" "$title" ok "$notes"
     else
         record "$id" "$title" fail "$notes; install error: ${install_error:-none}"
@@ -255,16 +262,23 @@ esac
 
 [[ $EUID -ne 0 ]] || { echo "Run this as yourself, not with sudo: it opens Pulse and asks for your password when needed." >&2; exit 1; }
 python3 -c 'import json' 2>/dev/null || { echo "python3 is required (xcode-select --install)." >&2; exit 1; }
-[[ -x "$PULSE" ]] || { echo "pulse CLI not found (looked on the PATH and in $APP)." >&2; exit 1; }
+[[ -x "$PULSE" ]] || { echo "No pulse CLI in $APP: open the Pulse.app under test (make app, then open dist/Pulse.app)." >&2; exit 1; }
 [[ -n "$(daemon_pid)" ]] || { echo "The Pulse service is not running: install it first (Settings › Service)." >&2; exit 1; }
 app_running || { echo "Open Pulse.app first." >&2; exit 1; }
+if ! same_version; then
+    echo "The running service is $(daemon_version) but the app under test is $(cli_version) ($APP)." >&2
+    echo "If that is not the build you want to test, quit it and open the right one (make app, then open dist/Pulse.app)." >&2
+    echo "Then install the service from that build and run the script again:" >&2
+    echo "  sudo \"$PULSE\" daemon install" >&2
+    exit 1
+fi
 [[ "$(status 'len(d["fans"])')" =~ ^[1-9] ]] || { echo "This Mac reports no fan: nothing to hand back." >&2; exit 1; }
 if [[ "$(defaults read com.stormacq.pulse keepCurvesRunning 2>/dev/null)" == 1 ]]; then
     echo "Turn off Settings › Service › Keep curves running when Pulse is closed first." >&2; exit 1
 fi
 if ! grep -q '^follow_app = true' "$CONFIG" 2>/dev/null; then
     echo "The service does not follow the app yet ($CONFIG has no follow_app = true)." >&2
-    echo "Install the service from this build (Settings › Service › Reinstall…), keep Pulse open a few seconds, and try again." >&2
+    echo "Keep Pulse open a few seconds so it takes the lease, and try again." >&2
     exit 1
 fi
 
