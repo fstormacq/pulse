@@ -96,15 +96,38 @@ public final class ServiceSetup {
     /// Where that is remembered; nil never offers unasked (previews, snapshots).
     @ObservationIgnored private let defaults: UserDefaults?
 
-    public init(registrar: any ServiceRegistrar, service: (any PulseService)? = nil, defaults: UserDefaults? = nil) {
+    /// Where this copy of Pulse runs from, to follow it when it moves; nil never
+    /// re-registers by itself (previews, snapshots, `swift run`).
+    public struct AppHome: Sendable {
+        public var path: String
+        public var exists: @Sendable (String) -> Bool
+
+        public init(path: String, exists: @escaping @Sendable (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) {
+            self.path = path
+            self.exists = exists
+        }
+
+        /// This app bundle; nil outside one.
+        public static var current: AppHome? {
+            let path = Bundle.main.bundlePath
+            return path.hasSuffix(".app") ? AppHome(path: path) : nil
+        }
+    }
+    @ObservationIgnored private let home: AppHome?
+    /// The service was re-registered from here once this launch.
+    @ObservationIgnored private var followedMove = false
+
+    public init(registrar: any ServiceRegistrar, service: (any PulseService)? = nil, defaults: UserDefaults? = nil,
+                home: AppHome? = nil) {
         self.registrar = registrar
         self.pulseService = service
         self.defaults = defaults
+        self.home = home
     }
 
     /// The real one, on the store's service.
     public static func live(service: any PulseService) -> ServiceSetup {
-        ServiceSetup(registrar: AppServiceRegistrar(), service: service, defaults: .standard)
+        ServiceSetup(registrar: AppServiceRegistrar(), service: service, defaults: .standard, home: .current)
     }
 
     /// Fixed states for previews, snapshots and tests.
@@ -138,6 +161,35 @@ public final class ServiceSetup {
         let running = daemon.isConnected ? (service ?? DaemonServiceDTO(kind: .classic)) : nil
         if running != self.service { self.service = running }
         offerMigrationOnce()
+        followMoveOnce()
+    }
+
+    /// Pulse.app moved (or its old copy was deleted) since the service was
+    /// approved: macOS still points the service at the old place, and its next
+    /// start would fail ("spawn failed"). Re-registering from here keeps the
+    /// approval: no window, the fans with macOS for about a second. Only when
+    /// the old copy is gone, so two copies never take the service from each other.
+    private func followMoveOnce() {
+        guard !followedMove, !working, let home, case .running(_, .app) = status,
+              let registered = service?.appBundlePath,
+              Self.samePath(registered, home.path) == false, !home.exists(registered) else { return }
+        followedMove = true
+        Task {
+            working = true
+            let result = await Self.registerAfresh(registrar, forget: true)
+            switch result {
+            case .success(let registration): self.registration = registration
+            case .failure(let failure): error = "Pulse moved, and macOS did not follow it: \(failure.localizedDescription). Click Restart, then Approve Again."
+            }
+            lastLaunchCheck = nil
+            working = false
+            await onChange?()
+        }
+    }
+
+    private static func samePath(_ a: String, _ b: String) -> Bool {
+        URL(fileURLWithPath: a).standardizedFileURL.resolvingSymlinksInPath().path
+            == URL(fileURLWithPath: b).standardizedFileURL.resolvingSymlinksInPath().path
     }
 
     /// Asks launchd at most every `launchCheckInterval`, and only while an
@@ -189,34 +241,13 @@ public final class ServiceSetup {
     public func confirm(_ explainer: ServiceExplainer) async {
         working = true
         error = nil
-        let registrar = self.registrar
-        let result: Result<ServiceRegistration, Error> = await Task.detached {
-            do {
-                // Registering again does nothing for an approved service: it
-                // has to be forgotten first. Also when it is approved but its
-                // Continue is still offered (a move from a classic install whose
-                // new service never started: launchd lost its app after the
-                // bundle was replaced); macOS keeps the approval.
-                let forgets = explainer == .reapprove || registrar.status() == .enabled
-                if forgets { try? await registrar.unregister() }
-                // Right after `unregister`, macOS can still refuse the new
-                // registration ("Job is not allowed to bootstrap", measured 6 ms
-                // after): try again for a few seconds before giving up.
-                var attempt = 1
-                while true {
-                    do {
-                        try registrar.register()
-                        break
-                    } catch where forgets && attempt < Self.registerAttempts {
-                        attempt += 1
-                        try? await Task.sleep(for: Self.registerRetryDelay)
-                    }
-                }
-                return .success(registrar.status())
-            } catch {
-                return .failure(error)
-            }
-        }.value
+        // Registering again does nothing for an approved service: it has to be
+        // forgotten first. Also when it is approved but its Continue is still
+        // offered (a move from a classic install whose new service never
+        // started: launchd lost its app after the bundle was replaced); macOS
+        // keeps the approval.
+        let forget = explainer == .reapprove || registrar.status() == .enabled
+        let result = await Self.registerAfresh(registrar, forget: forget)
         switch result {
         case .success(let registration):
             self.registration = registration
@@ -227,6 +258,30 @@ public final class ServiceSetup {
         }
         working = false
         await onChange?()
+    }
+
+    /// Registers the service, after forgetting it when `forget`. Right after
+    /// `unregister`, macOS can still refuse the new registration ("Job is not
+    /// allowed to bootstrap", measured 6 ms after): try again for a few seconds.
+    nonisolated private static func registerAfresh(_ registrar: any ServiceRegistrar, forget: Bool) async -> Result<ServiceRegistration, Error> {
+        await Task.detached {
+            do {
+                if forget { try? await registrar.unregister() }
+                var attempt = 1
+                while true {
+                    do {
+                        try registrar.register()
+                        break
+                    } catch where forget && attempt < registerAttempts {
+                        attempt += 1
+                        try? await Task.sleep(for: registerRetryDelay)
+                    }
+                }
+                return .success(registrar.status())
+            } catch {
+                return .failure(error)
+            }
+        }.value
     }
 
     public func openLoginItems() {

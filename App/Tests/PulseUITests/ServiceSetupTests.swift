@@ -404,3 +404,48 @@ struct ScriptVariableTests {
         #expect(offenders.isEmpty, "write ${name} before a non-ASCII character: \(offenders)")
     }
 }
+
+/// Pulse.app moved since its service was approved: macOS still points the
+/// service at the old copy. Pulse re-registers from its new place, by itself.
+@MainActor
+struct FollowingAMoveTests {
+    private let running = DaemonState.connected(version: "1.3.0")
+
+    private func setup(_ registrar: FixedRegistrar, oldCopyExists: Bool) -> ServiceSetup {
+        ServiceSetup(registrar: registrar, home: .init(path: "/Applications/Pulse.app", exists: { _ in oldCopyExists }))
+    }
+
+    private func settle(_ registrar: FixedRegistrar, calls: Int) async {
+        for _ in 0..<100 where registrar.log.count < calls { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    @Test func aServiceRegisteredFromAVanishedCopyIsRegisteredFromHere() async {
+        let registrar = FixedRegistrar(.enabled)
+        let setup = setup(registrar, oldCopyExists: false)
+        let moved = DaemonServiceDTO(kind: .app, appBundlePath: "/Users/someone/Applications/Pulse.app")
+        setup.observe(daemon: running, service: moved)
+        await settle(registrar, calls: 2)
+        #expect(registrar.log == ["unregister", "register"])
+        // Once per launch, whatever the next polls say.
+        setup.observe(daemon: running, service: moved, now: Date().addingTimeInterval(5))
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(registrar.log == ["unregister", "register"])
+    }
+
+    @Test func anotherCopyThatStillExistsKeepsItsService() async {
+        let registrar = FixedRegistrar(.enabled)
+        let setup = setup(registrar, oldCopyExists: true)
+        setup.observe(daemon: running, service: DaemonServiceDTO(kind: .app, appBundlePath: "/Users/someone/dist/Pulse.app"))
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(registrar.log.isEmpty)
+    }
+
+    @Test func aServiceRegisteredFromHereIsLeftAlone() async {
+        let registrar = FixedRegistrar(.enabled)
+        let setup = setup(registrar, oldCopyExists: false)
+        setup.observe(daemon: running, service: DaemonServiceDTO(kind: .app, appBundlePath: "/Applications/Pulse.app/"))
+        setup.observe(daemon: .connected(version: "1.2.0"), service: nil)
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(registrar.log.isEmpty, "the same place, or a classic service: nothing to follow")
+    }
+}
