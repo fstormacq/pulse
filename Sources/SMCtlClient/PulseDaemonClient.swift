@@ -37,4 +37,13 @@ extension DaemonClient {
             proxy.deleteFanCurve(data, withReply: reply)
         }
     }
+
+    /// Only for a daemon whose telemetry has a `fanLease`: older ones do not
+    /// know the method.
+    public func setFanLease(_ action: FanLeaseAction) throws {
+        let data = try SMCtlProtocolCoding.encode(FanLeaseRequestDTO(action: action))
+        let _: EmptyResponseDTO = try call { proxy, reply in
+            proxy.setFanLease(data, withReply: reply)
+        }
+    }
 }

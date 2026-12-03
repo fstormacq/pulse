@@ -201,7 +201,7 @@ struct Fan: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "fan",
         abstract: "Inspect and control fans through \(ProductIdentity.daemonName).",
-        subcommands: [FanStatus.self, FanSet.self, FanAuto.self, FanProfile.self, FanCurveCommand.self, FanInterval.self, FanStress.self]
+        subcommands: [FanStatus.self, FanSet.self, FanAuto.self, FanProfile.self, FanCurveCommand.self, FanInterval.self, FanFollowApp.self, FanStress.self]
     )
 }
 
@@ -336,6 +336,61 @@ struct FanInterval: ParsableCommand {
         guard let battery else { return "Sensors are read every \(adapter) s." }
         let now = onBattery == true ? " (on battery now)" : onBattery == false ? " (on the adapter now)" : ""
         return "Sensors are read every \(adapter) s on the adapter and every \(battery) s on battery\(now)."
+    }
+}
+
+struct FanFollowApp: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "follow-app",
+        abstract: "Show or set whether curves run only while the Pulse app is open.",
+        discussion: """
+        on: when Pulse quits or crashes, macOS takes the fans back; the profile resumes when Pulse opens again.
+        off: curves keep running without the app, as on a Mac driven only from Terminal or SSH.
+        While Pulse is open, its own setting (Settings › Service › Keep curves running when Pulse is closed) wins.
+        """
+    )
+
+    @Argument(help: "on or off. Omit to show the current setting.")
+    var state: String?
+
+    var parsed: Bool? {
+        switch state?.lowercased() {
+        case "on": return true
+        case "off": return false
+        default: return nil
+        }
+    }
+
+    func validate() throws {
+        if state != nil, parsed == nil { throw ValidationError("Use on or off.") }
+    }
+
+    func run() throws {
+        let client = DaemonClient()
+        let telemetry: TelemetryDTO = try mapDaemonClient { try client.getTelemetry() }
+        guard let lease = telemetry.fanLease else {
+            throw ValidationError("This \(ProductIdentity.daemonName) predates this setting: curves always keep running. Reinstall it to change it.")
+        }
+        guard let follow = parsed else {
+            print(Self.describe(lease))
+            return
+        }
+        try mapDaemonClient { try client.setFanLease(follow ? .followApp : .keepRunning) }
+        let updated = (try? client.getTelemetry())?.fanLease ?? lease
+        print(Self.describe(updated))
+        if lease.holders > 0, !follow {
+            print("Pulse is open: it turns this back on within seconds unless its setting Keep curves running when Pulse is closed is on.")
+        }
+    }
+
+    static func describe(_ lease: FanLeaseDTO) -> String {
+        var text = lease.followsApp
+            ? "Curves run only while Pulse is open: macOS takes the fans back when it quits."
+            : "Curves keep running when Pulse is closed."
+        if let paused = lease.pausedProfile {
+            text += "\nPulse is closed: profile \(paused) is paused and macOS runs the fans."
+        }
+        return text
     }
 }
 
@@ -829,6 +884,8 @@ struct DaemonInstall: ParsableCommand {
     }
 
     static let plistPath = ProductIdentity.launchDaemonPlistPath
+    /// Seconds launchd waits at least between two launches of the daemon.
+    static let throttleInterval = 2
     static let installedHelperPath = ProductIdentity.installedHelperPath
 
     static func installHelper(from source: URL, to destination: URL) throws {
@@ -902,7 +959,13 @@ struct DaemonInstall: ParsableCommand {
             "ProgramArguments": [installedHelperPath],
             "MachServices": [SMCtlProtocolInfo.machServiceName: true],
             "KeepAlive": true,
-            "RunAtLoad": true
+            "RunAtLoad": true,
+            // launchd waits 10 s by default before relaunching a job that
+            // exits early; a killed daemon leaves the fans where they were
+            // until the next one starts. Its startup is cheap (open the SMC,
+            // read the config, hand back leftover fans), so 2 s bounds that
+            // gap without making a crash loop costly.
+            "ThrottleInterval": DaemonInstall.throttleInterval
         ]
         let data = try PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0)
         return String(decoding: data, as: UTF8.self)

@@ -30,20 +30,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.start()
     }
 
-    /// Unsaved curve edits get a chance to be saved before quitting.
+    /// Unsaved curve edits get a chance to be saved before quitting; then the
+    /// store hands the fans back to macOS (unless curves keep running).
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let settings else { return .terminateNow }
-        var immediate: Bool?
+        var cancelledAtOnce = false
         var asked = false
+        let store = self.store
         settings.confirmTermination { quit in
-            if asked {
-                sender.reply(toApplicationShouldTerminate: quit)
-            } else {
-                immediate = quit
+            guard quit else {
+                if asked { sender.reply(toApplicationShouldTerminate: false) } else { cancelledAtOnce = true }
+                return
+            }
+            // Always after this method returns .terminateLater: a Task runs later.
+            Task { @MainActor in
+                await store.prepareForQuit()
+                sender.reply(toApplicationShouldTerminate: true)
             }
         }
         asked = true
-        if let immediate { return immediate ? .terminateNow : .terminateCancel }
-        return .terminateLater
+        return cancelledAtOnce ? .terminateCancel : .terminateLater
     }
 }

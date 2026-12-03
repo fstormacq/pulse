@@ -148,6 +148,17 @@ func main() async {
         await render(SettingsView(store: normal, pane: .general), scheme: scheme, to: output.appendingPathComponent("settings-\(scheme == .dark ? "dark" : "light").png"))
         await render(SettingsView(store: updates, pane: .about), scheme: scheme, to: output.appendingPathComponent("settings-about-\(scheme == .dark ? "dark" : "light").png"))
     }
+    // Service pane: with a service that hands the fans back when Pulse
+    // quits, and with an older one that cannot.
+    let oldService = SampleService()
+    oldService.leaseSupported = false
+    let oldDaemon = await PulseStore.preview(oldService, samples: 3)
+    for (name, store) in [("service", normal), ("service-old", oldDaemon)] {
+        for scheme in [ColorScheme.light, .dark] {
+            await render(SettingsView(store: store, pane: .service), scheme: scheme,
+                         to: output.appendingPathComponent("settings-\(name)-\(scheme == .dark ? "dark" : "light").png"))
+        }
+    }
     // Sensors section on a MacBook, with a slower pace on battery.
     let batteryService = SampleService(fanRanges: SampleService.macBookProFans)
     batteryService.samplingInterval = 1
