@@ -135,6 +135,25 @@ struct ServiceSetupTests {
         #expect(registrar.log.prefix(2) == ["unregister", "register"])
     }
 
+    /// Seen after moving Pulse.app: Approve Again forgot the service, then
+    /// macOS refused the registration 6 ms later; a click on Install… later
+    /// worked. Pulse now tries again by itself.
+    @Test func approvingAgainRetriesWhileMacOSStillForgetsTheService() async {
+        let registrar = RefusingRegistrar(refusals: 2)
+        let setup = ServiceSetup(registrar: registrar)
+        await setup.confirm(.reapprove)
+        #expect(setup.error == nil)
+        #expect(registrar.log == ["unregister", "register", "register", "register"])
+    }
+
+    @Test func aFirstInstallThatMacOSRefusesIsReportedAtOnce() async {
+        let registrar = RefusingRegistrar(refusals: 1, state: .notRegistered)
+        let setup = ServiceSetup(registrar: registrar)
+        await setup.confirm(.install)
+        #expect(setup.error != nil)
+        #expect(registrar.log == ["register"], "nothing was forgotten: no reason to wait")
+    }
+
     @Test func movingAClassicInstallRegistersTheAppService() async {
         let registrar = FixedRegistrar(.notRegistered)
         let setup = ServiceSetup(registrar: registrar)
@@ -301,5 +320,63 @@ struct ExplainerPresentationTests {
         let opened = NSApplication.shared.windows.filter { !before.contains(ObjectIdentifier($0)) && $0.isVisible }
         #expect(opened.count == 1)
         opened.forEach { $0.close() }
+    }
+}
+
+/// Refuses the first registrations, like macOS right after `unregister`.
+final class RefusingRegistrar: ServiceRegistrar, @unchecked Sendable {
+    private let lock = NSLock()
+    private var refusals: Int
+    private var state: ServiceRegistration
+    private var calls: [String] = []
+
+    init(refusals: Int, state: ServiceRegistration = .enabled) {
+        self.refusals = refusals
+        self.state = state
+    }
+
+    var log: [String] { lock.withLock { calls } }
+    func status() -> ServiceRegistration { lock.withLock { state } }
+
+    func register() throws {
+        try lock.withLock {
+            calls.append("register")
+            if refusals > 0 {
+                refusals -= 1
+                throw InstallerError("Job is not allowed to bootstrap.")
+            }
+            state = .enabled
+        }
+    }
+
+    func unregister() async throws {
+        lock.withLock {
+            calls.append("unregister")
+            state = .notRegistered
+        }
+    }
+
+    func openLoginItems() { lock.withLock { calls.append("openLoginItems") } }
+}
+
+/// macOS's bash (3.2) reads a non-ASCII character right after `$name` as part
+/// of the name: `"$TARGET…"` stopped install-check.sh with "unbound variable".
+struct ScriptVariableTests {
+    @Test func noVariableIsFollowedByANonASCIICharacter() throws {
+        let scripts = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("scripts")
+        let files = try #require(FileManager.default.enumerator(at: scripts, includingPropertiesForKeys: nil))
+        var offenders: [String] = []
+        var checked = 0
+        for case let file as URL in files where file.pathExtension == "sh" {
+            checked += 1
+            let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
+            for (number, line) in lines.enumerated()
+            where line.range(of: #"\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]"#, options: .regularExpression) != nil {
+                offenders.append("\(file.lastPathComponent):\(number + 1)")
+            }
+        }
+        #expect(checked > 5, "the scripts were found")
+        #expect(offenders.isEmpty, "write ${name} before a non-ASCII character: \(offenders)")
     }
 }

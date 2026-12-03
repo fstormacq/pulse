@@ -164,6 +164,10 @@ public final class ServiceSetup {
         presentExplainer?(explainer)
     }
 
+    /// Registrations tried after forgetting the service, and the pause between.
+    nonisolated static let registerAttempts = 6
+    nonisolated static let registerRetryDelay: Duration = .milliseconds(500)
+
     /// The explanation's Continue: registers the service, then opens System
     /// Settings › Login Items when macOS waits for the approval.
     public func confirm(_ explainer: ServiceExplainer) async {
@@ -177,8 +181,21 @@ public final class ServiceSetup {
                 // Continue is still offered (a move from a classic install whose
                 // new service never started: launchd lost its app after the
                 // bundle was replaced); macOS keeps the approval.
-                if explainer == .reapprove || registrar.status() == .enabled { try? await registrar.unregister() }
-                try registrar.register()
+                let forgets = explainer == .reapprove || registrar.status() == .enabled
+                if forgets { try? await registrar.unregister() }
+                // Right after `unregister`, macOS can still refuse the new
+                // registration ("Job is not allowed to bootstrap", measured 6 ms
+                // after): try again for a few seconds before giving up.
+                var attempt = 1
+                while true {
+                    do {
+                        try registrar.register()
+                        break
+                    } catch where forgets && attempt < Self.registerAttempts {
+                        attempt += 1
+                        try? await Task.sleep(for: Self.registerRetryDelay)
+                    }
+                }
                 return .success(registrar.status())
             } catch {
                 return .failure(error)
