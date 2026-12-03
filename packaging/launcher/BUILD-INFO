@@ -1,0 +1,6 @@
+built: 2026-12-03T18:33:15Z
+commit: e36dbc9a287ceff71bcd17b5396fd8cba22c1cdf
+target: arm64-apple-macos13.0
+swiftc: swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
+sha256: e68de2d7d4bbaae1a83005ecea115796f25a486aca99e9ba84ff7bb2a888e4ca
+cdhash: c562bba52d6108a1fd69be7216b6d1dde1982daf

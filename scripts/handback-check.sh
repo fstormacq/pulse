@@ -1,7 +1,8 @@
 #!/bin/bash
 # Fan handback check (step H). Run in Terminal, as yourself (not with sudo),
 # with the Pulse.app under test open, the service installed from that same
-# build (sudo <app>/Contents/Helpers/pulse daemon install), and
+# build (Settings › Service › Install…, or for a classic install
+# sudo <app>/Contents/Helpers/pulse daemon install), and
 # "Keep curves running when Pulse is closed" off:
 #
 #   scripts/handback-check.sh             every scenario, in order
@@ -29,7 +30,16 @@ MACOS="$(sw_vers -productVersion)"
 RESULTS_DIR="$ROOT/docs/campaign"
 RESULTS="${RESULTS:-$RESULTS_DIR/handback-$MODEL-$(date +%Y-%m-%d).md}"
 CONFIG=/etc/pulse/config.toml
-DAEMON_PATH=/Library/PrivilegedHelperTools/com.stormacq.pulse.daemon
+# Pulse.app's service (SMAppService) runs the launcher's checked copy; a classic
+# install (pulse daemon install) its own copy.
+APP_SERVICE_LABEL=com.stormacq.pulse.service
+if launchctl print "system/$APP_SERVICE_LABEL" >/dev/null 2>&1; then
+    APP_SERVICE=yes
+    DAEMON_PATH=/Library/PrivilegedHelperTools/$APP_SERVICE_LABEL/pulsed
+else
+    APP_SERVICE=no
+    DAEMON_PATH=/Library/PrivilegedHelperTools/com.stormacq.pulse.daemon
+fi
 CURVE=handback-check
 # How long a scenario may take before it counts as failed.
 HANDBACK_TIMEOUT="${HANDBACK_TIMEOUT:-30}"
@@ -215,11 +225,42 @@ daemon_killed() {
 t_daemon_kill_app_open() { daemon_killed 3 "${TITLES[2]}" yes; }
 t_daemon_kill_app_closed() { daemon_killed 4 "${TITLES[3]}" no; }
 
+# Pulse.app's service: uninstalled and installed again from Settings, by hand
+# (SMAppService has no command line). Timed from when the service is gone.
+uninstall_app_service() {
+    local id=$1 title=$2
+    bold "  In Pulse › Settings › Service, click Uninstall… and confirm."
+    local stopped=no
+    poll 120 sh -c "[ -z \"\$(pgrep -f '^$DAEMON_PATH' | head -1)\" ]" && stopped=yes
+    local start; start="$(now)"
+    local back=no
+    poll "$HANDBACK_TIMEOUT" fans_auto && back=yes
+    local handback; handback="$(elapsed "$start")"
+    sleep 5
+    local still=yes; fans_auto || still=no
+    bold "  Now click Install… then Continue, and turn Pulse on in System Settings › Login Items."
+    local reinstalled=no
+    poll 180 daemon_running && reinstalled=yes
+    sleep 2
+    local version_after; version_after="$(daemon_version)"
+    local notes="service stopped: $stopped; fans back to macOS: $back, ${handback} s after it stopped; still with macOS 5 s later: $still; installed again: $reinstalled, version $version_after (CLI $(cli_version))"
+    if [[ $stopped == yes && $back == yes && $still == yes && $reinstalled == yes && $version_after == "$(cli_version)" ]]; then
+        record "$id" "$title" ok "$notes"
+    else
+        record "$id" "$title" fail "$notes"
+    fi
+    setup_curve
+}
+
 # Uninstalling the service hands the fans back at once and saves Auto; a
 # new install starts on Auto.
 t_uninstall() {
     local id=5 title="${TITLES[4]}"
     start_curve || { record "$id" "$title" fail "the test curve never took the fans ($(fan_modes))"; return; }
+    if [[ $APP_SERVICE == yes ]]; then
+        uninstall_app_service "$id" "Uninstall from Settings, then install again"
+        return
+    fi
     info "sudo pulse daemon uninstall (password needed)…"
     local start; start="$(now)"
     sudo "$PULSE" daemon uninstall >/dev/null || { record "$id" "$title" skip "sudo refused"; return; }
@@ -268,8 +309,12 @@ app_running || { echo "Open Pulse.app first." >&2; exit 1; }
 if ! same_version; then
     echo "The running service is $(daemon_version) but the app under test is $(cli_version) ($APP)." >&2
     echo "If that is not the build you want to test, quit it and open the right one (make app, then open dist/Pulse.app)." >&2
-    echo "Then install the service from that build and run the script again:" >&2
-    echo "  sudo \"$PULSE\" daemon install" >&2
+    if [[ $APP_SERVICE == yes ]]; then
+        echo "Then click Settings › Service › Restart (it runs the app's own pulsed) and run the script again." >&2
+    else
+        echo "Then install the service from that build and run the script again:" >&2
+        echo "  sudo \"$PULSE\" daemon install" >&2
+    fi
     exit 1
 fi
 [[ "$(status 'len(d["fans"])')" =~ ^[1-9] ]] || { echo "This Mac reports no fan: nothing to hand back." >&2; exit 1; }

@@ -68,3 +68,9 @@ fastlane/test_output
 DerivedData/
 dist/
 .claude/worktrees/
+
+# Signing keys never enter the repository (scripts/signing keeps them in ~/.config/pulse-signing)
+*.p12
+*.keychain-db
+*.password
+pulse-signing/

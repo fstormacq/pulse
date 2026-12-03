@@ -28,8 +28,6 @@
     <string>26.0</string>
     <key>LSUIElement</key>
     <true/>
-    <key>NSAppleEventsUsageDescription</key>
-    <string>Pulse asks for your administrator password to install its fan control service.</string>
     <key>NSHumanReadableCopyright</key>
     <string>© 2026 Florian Stormacq. Built on smctl. MIT License.</string>
 </dict>

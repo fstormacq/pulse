@@ -256,39 +256,57 @@ public struct MenuBarPreview: View {
 
 struct ServiceSettings: View {
     let store: PulseStore
-    @State private var working = false
-    @State private var message: String?
     @State private var cliLink = ServiceInstaller.installedCLILink
+    @State private var confirmingUninstall = false
+    @State private var confirmingRemoval = false
+    /// Terminal commands for what the service could not remove (nil: none to show).
+    @State private var leftovers: [String]?
     @AppStorage(SettingsKey.keepCurvesRunning) private var keepCurvesRunning = false
+
+    private var setup: ServiceSetup { store.serviceSetup }
 
     /// What happens to the fans when Pulse quits, as it is right now.
     private var keepRunningHelp: String {
         if !store.daemonState.isConnected { return "Available once the service is running." }
         if !store.fanLeaseSupported {
-            return "This version of the service always keeps them running. Reinstall it to give the fans back to macOS when Pulse quits."
+            return "This version of the service always keeps them running. Move it into Pulse to give the fans back to macOS when Pulse quits."
         }
         return keepCurvesRunning
             ? "The service keeps applying your curve after you quit Pulse, until you choose Auto."
             : "When you quit Pulse, macOS takes the fans back. Your curve resumes when you open Pulse."
     }
 
+    /// One sentence under the status: where the service comes from, or what to do.
+    private var statusHelp: String {
+        switch setup.status {
+        case .running(_, .app):
+            "A small service inside Pulse sets the fan speeds. macOS runs it, approved in System Settings › Login Items."
+        case .running(_, .classic):
+            "Installed by an administrator script (Pulse 1.2 and earlier, or \(ProductIdentity.cliName) daemon install). Move it into Pulse: one approval, and updates won't ask again."
+        case .notInstalled:
+            "A small service inside Pulse sets the fan speeds. Installing it takes one approval in System Settings."
+        case .awaitingApproval:
+            "In System Settings › Login Items, turn on Pulse, then confirm with Touch ID or your password."
+        case .starting:
+            "macOS is starting the service."
+        case .notResponding:
+            "macOS no longer runs the service; the fans are in its hands. Approving it again restarts it."
+        case .unavailable:
+            "This copy of Pulse can't install its service. Install Pulse from its GitHub releases or with Homebrew."
+        case .checking:
+            ""
+        }
+    }
+
     var body: some View {
         Form {
             Section("Fan control service") {
-                LabeledContent("Status") {
-                    switch store.daemonState {
-                    case .connected(let version):
-                        Label("Running (\(ProductIdentity.daemonName) \(version))", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                    case .unavailable:
-                        Label("Not running", systemImage: "xmark.circle.fill").foregroundStyle(.orange)
-                    case .connecting:
-                        Text("Checking…").foregroundStyle(.secondary)
-                    }
+                LabeledContent("Status") { statusLabel }
+                if !statusHelp.isEmpty {
+                    Text(statusHelp)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                Text("A small privileged service applies fan profiles. It hands fans back to macOS if anything goes wrong.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 // An older service always keeps curves running: show it as on.
                 Toggle(isOn: store.daemonState.isConnected && !store.fanLeaseSupported ? .constant(true) : $keepCurvesRunning) {
                     Text("Keep curves running when Pulse is closed")
@@ -298,31 +316,31 @@ struct ServiceSettings: View {
                 .onChange(of: keepCurvesRunning) {
                     Task { await store.fanLeaseSettingChanged() }
                 }
-                HStack {
-                    Button(store.daemonState.isConnected ? "Reinstall…" : "Install…") {
-                        run { try ServiceInstaller.installDaemon() }
+                if hasActions {
+                    HStack {
+                        actions
+                        if setup.working { ProgressView().controlSize(.small) }
                     }
-                    if store.daemonState.isConnected {
-                        Button("Uninstall…", role: .destructive) {
-                            run { try ServiceInstaller.uninstallDaemon() }
-                        }
-                    }
-                    if working { ProgressView().controlSize(.small) }
+                    .disabled(setup.working)
                 }
-                .disabled(working || !ServiceInstaller.helpersAvailable)
             }
             Section("Command line") {
                 LabeledContent("\(ProductIdentity.cliName) command") {
                     if let cliLink {
                         Label(cliLink, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                     } else {
-                        Button("Install in \(ServiceInstaller.cliLinkPath)…") {
-                            run { try ServiceInstaller.installCLILink() }
+                        Button("Install in \(ServiceInstaller.cliLinkPath)") {
+                            Task {
+                                await setup.installCommandLineTool()
+                                cliLink = ServiceInstaller.installedCLILink
+                            }
                         }
-                        .disabled(working || !ServiceInstaller.helpersAvailable)
+                        .disabled(setup.working || !isRunningAppService)
                     }
                 }
-                Text("Check temperatures and switch profiles from Terminal or over SSH: \(ProductIdentity.cliName) status, \(ProductIdentity.cliName) fan profile balanced.")
+                Text(cliLink == nil && !isRunningAppService
+                     ? "Available once the service runs. Then check temperatures and switch profiles from Terminal or over SSH: \(ProductIdentity.cliName) status, \(ProductIdentity.cliName) fan profile balanced."
+                     : "Check temperatures and switch profiles from Terminal or over SSH: \(ProductIdentity.cliName) status, \(ProductIdentity.cliName) fan profile balanced.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -335,35 +353,119 @@ struct ServiceSettings: View {
                     }
                 }
             }
-            if let message {
-                Text(message).font(.caption).foregroundStyle(.red)
+            Section {
+                LabeledContent {
+                    Button("Uninstall Pulse Completely…", role: .destructive) { confirmingRemoval = true }
+                        .disabled(setup.working)
+                } label: {
+                    Text("Remove Pulse")
+                    Text("The service, your curves and settings, the \(ProductIdentity.cliName) command, and the app.")
+                }
+            }
+            if let error = setup.error {
+                Text(error).font(.caption).foregroundStyle(.red)
             }
         }
         .formStyle(.grouped)
+        .alert("Uninstall Pulse completely?", isPresented: $confirmingRemoval) {
+            Button("Uninstall", role: .destructive) {
+                Task {
+                    let left = await setup.removeEverythingButTheApp()
+                    if left.isEmpty { AppRemoval.removeAppAndQuit() } else { leftovers = left }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(removalMessage)
+        }
+        .alert("Almost done", isPresented: Binding(get: { leftovers != nil }, set: { if !$0 { leftovers = nil } })) {
+            Button("Copy Commands and Finish") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString((leftovers ?? []).joined(separator: "\n"), forType: .string)
+                AppRemoval.removeAppAndQuit()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The fan service could not remove everything by itself. Run these commands in Terminal to finish:\n\n" + (leftovers ?? []).joined(separator: "\n"))
+        }
+        .confirmationDialog("Uninstall the fan control service?", isPresented: $confirmingUninstall) {
+            Button("Uninstall", role: .destructive) {
+                Task { await setup.uninstall() }
+            }
+        } message: {
+            Text("macOS takes the fans back. Your curves and settings are kept, and you can install the service again at any time.")
+        }
     }
 
-    /// Runs an installer action off the main thread (the administrator prompt
-    /// can stay open for a while), then brings the settings back to the front:
-    /// when the prompt closes, macOS activates the previous app and Pulse,
-    /// which has no Dock icon, would be left hidden behind it.
-    private func run(_ action: @escaping @Sendable () throws -> Void) {
-        working = true
-        message = nil
-        Task { @MainActor in
-            // The password prompt hands activation to the previous app when it
-            // closes; the guard brings the settings window straight back.
-            let guardian = ActivationGuard {
-                NSApp.windows.first { $0.identifier == SettingsWindowController.windowIdentifier }
+    /// What "Uninstall Pulse completely" removes, said before it happens.
+    private var removalMessage: String {
+        var text = """
+        macOS takes the fans back, then Pulse removes:
+        • the fan control service
+        • your curves and settings (/etc/pulse)
+        • the \(ProductIdentity.cliName) command in \(ProductIdentity.cliLinkPath)
+        • its preferences and Open at Login
+        • the app, moved to the Trash
+        """
+        if store.updates.channel == .cask {
+            text += "\n\nThen run brew uninstall --cask \(ProductIdentity.homebrewCaskFullName) so Homebrew forgets it."
+        }
+        return text
+    }
+
+    private var isRunningAppService: Bool {
+        if case .running(_, .app) = setup.status { return true }
+        return false
+    }
+
+    @ViewBuilder
+    private var statusLabel: some View {
+        switch setup.status {
+        case .running(let version, let kind):
+            Label("Running (\(ProductIdentity.daemonName) \(version)\(kind == .classic ? ", older install" : ""))", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+        case .notInstalled:
+            Label("Not installed", systemImage: "xmark.circle.fill").foregroundStyle(.secondary)
+        case .awaitingApproval:
+            Label("Waiting for your approval", systemImage: "hand.raised.fill").foregroundStyle(.orange)
+        case .starting:
+            Label("Starting…", systemImage: "hourglass").foregroundStyle(.secondary)
+        case .notResponding:
+            Label("Not responding", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+        case .unavailable:
+            Label("Not available in this copy", systemImage: "xmark.circle.fill").foregroundStyle(.secondary)
+        case .checking:
+            Text("Checking…").foregroundStyle(.secondary)
+        }
+    }
+
+    private var hasActions: Bool {
+        switch setup.status {
+        case .checking, .starting, .unavailable: false
+        default: true
+        }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        switch setup.status {
+        case .notInstalled:
+            Button("Install…") { setup.begin(.install) }
+        case .awaitingApproval:
+            Button("Open System Settings") { setup.openLoginItems() }
+            Button("Uninstall") { Task { await setup.uninstall() } }
+        case .notResponding:
+            Button("Approve Again…") { setup.begin(.reapprove) }
+            Button("Uninstall…", role: .destructive) { confirmingUninstall = true }
+        case .running(_, .app):
+            Button("Restart") { Task { await setup.restart() } }
+            Button("Uninstall…", role: .destructive) { confirmingUninstall = true }
+        case .running(_, .classic):
+            if setup.suggestedExplainer == .migrate {
+                Button("Move into Pulse…") { setup.begin(.migrate) }
             }
-            do {
-                try await Task.detached { try action() }.value
-            } catch {
-                message = error.localizedDescription
-            }
-            guardian.finish()
-            cliLink = ServiceInstaller.installedCLILink
-            await store.refresh(forceLists: true)
-            working = false
+        case .checking, .starting, .unavailable:
+            EmptyView()
         }
     }
 }
