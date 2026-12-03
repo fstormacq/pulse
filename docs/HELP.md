@@ -126,6 +126,8 @@ Only root can set fan speeds, so Pulse runs a small service that macOS starts fo
 - **Not responding**: macOS approved the service but doesn't run it. *Approve Again…* asks once more.
 - **Running, older install**: installed by Pulse 1.2 or earlier, or by `pulse daemon install`. *Move into Pulse…* switches to the approved service.
 
+If you move Pulse.app to another folder, Pulse moves its service along the next time it opens, without asking again (the fans go back to macOS for about a second). If a copy of Pulse is still in the old place, that copy keeps the service.
+
 **Uninstall…** removes only the service and keeps your curves. **Uninstall Pulse Completely…** removes everything, the app included, without a password: macOS takes the fans back, then the service deletes `/etc/pulse` and the `pulse` command, and Pulse forgets its preferences and moves itself to the Trash. If the service can't do it (an older one, or one that doesn't answer), Pulse lists the Terminal commands that finish the job and copies them for you.
 
 ## If something looks wrong
