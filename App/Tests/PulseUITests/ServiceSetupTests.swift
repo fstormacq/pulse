@@ -123,6 +123,18 @@ struct ServiceSetupTests {
         #expect(registrar.log == ["unregister", "register", "openLoginItems"])
     }
 
+    /// Seen on a Mac mini: the app service approved but never started (launchd:
+    /// "The specified path is not a bundle"), the classic one still running.
+    /// Continue registered an already registered service, and nothing happened.
+    @Test func continuingAMoveWhoseServiceNeverStartedRegistersItAfresh() async {
+        let registrar = FixedRegistrar(.enabled)
+        let setup = ServiceSetup(registrar: registrar)
+        setup.observe(daemon: .connected(version: "1.2.0"), service: nil)
+        #expect(setup.suggestedExplainer == .migrate)
+        await setup.confirm(.migrate)
+        #expect(registrar.log.prefix(2) == ["unregister", "register"])
+    }
+
     @Test func movingAClassicInstallRegistersTheAppService() async {
         let registrar = FixedRegistrar(.notRegistered)
         let setup = ServiceSetup(registrar: registrar)

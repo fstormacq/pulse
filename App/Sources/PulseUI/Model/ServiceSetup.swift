@@ -173,8 +173,11 @@ public final class ServiceSetup {
         let result: Result<ServiceRegistration, Error> = await Task.detached {
             do {
                 // Registering again does nothing for an approved service: it
-                // has to be forgotten first to be approved again.
-                if explainer == .reapprove { try? await registrar.unregister() }
+                // has to be forgotten first. Also when it is approved but its
+                // Continue is still offered (a move from a classic install whose
+                // new service never started: launchd lost its app after the
+                // bundle was replaced); macOS keeps the approval.
+                if explainer == .reapprove || registrar.status() == .enabled { try? await registrar.unregister() }
                 try registrar.register()
                 return .success(registrar.status())
             } catch {
