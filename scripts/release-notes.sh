@@ -47,7 +47,8 @@ the first time, open it from **System Settings › Privacy & Security › Open A
 ## Update
 
 \`brew upgrade --cask fstormacq/tap/pulse\` or \`brew upgrade fstormacq/tap/pulse-cli\`. The fan control service updates itself:
-Pulse asks for your password once when it starts, or \`pulse\` does on its next command.
+Pulse restarts it with its new version, without a password. Coming from Pulse 1.2 or earlier, approve it once in
+**System Settings › General › Login Items**. With the CLI only, \`pulse\` updates its daemon through \`sudo\` on its next command.
 
 Requires an Apple silicon Mac; the app needs macOS 26 or later, the CLI macOS 14 or later.
 NOTES
