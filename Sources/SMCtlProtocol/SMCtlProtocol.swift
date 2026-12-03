@@ -187,19 +187,23 @@ public struct DaemonStatusDTO: Codable, Equatable, Sendable {
     public var configPath: String
     public var lastEvaluation: Date?
     public var lastError: String?
+    /// How the daemon was installed; nil from daemons that predate it (classic).
+    public var service: DaemonServiceDTO?
 
     public init(
         timestamp: Date,
         periodSeconds: Double,
         configPath: String,
         lastEvaluation: Date?,
-        lastError: String?
+        lastError: String?,
+        service: DaemonServiceDTO? = nil
     ) {
         self.timestamp = timestamp
         self.periodSeconds = periodSeconds
         self.configPath = configPath
         self.lastEvaluation = lastEvaluation
         self.lastError = lastError
+        self.service = service
     }
 }
 

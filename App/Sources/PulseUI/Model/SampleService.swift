@@ -28,6 +28,14 @@ public final class SampleService: PulseService, @unchecked Sendable {
     public private(set) var leaseActions: [FanLeaseAction] = []
     private var leaseHeld = false
     private var followsApp = false
+    /// The daemon's version.
+    public var daemonVersion = "0.2.4"
+    /// How the daemon reports its install; nil like a daemon before 1.3 (classic).
+    public var service: DaemonServiceDTO? = DaemonServiceDTO(kind: .app, appBundlePath: "/Applications/Pulse.app")
+    /// `restartService` fails.
+    public var restartFails = false
+    /// `restartService` calls received.
+    public private(set) var restarts = 0
 
     public static let macMiniFans = [FanSpeedRange(minimumRPM: 1000, maximumRPM: 4900)]
     /// MacBook Pro M1 Pro (14"/16"): two fans with different maxima.
@@ -69,7 +77,7 @@ public final class SampleService: PulseService, @unchecked Sendable {
             let fraction = manual ? 0.1 + wave * 0.05 : 0
             return TelemetryDTO(
                 timestamp: Date(),
-                daemonVersion: "0.2.4",
+                daemonVersion: daemonVersion,
                 profile: profile,
                 temperatures: temperatures,
                 fans: fanRanges.enumerated().map { index, range in
@@ -91,7 +99,8 @@ public final class SampleService: PulseService, @unchecked Sendable {
                 fanLease: leaseSupported
                     ? FanLeaseDTO(held: leaseHeld, followsApp: followsApp, holders: leaseHeld ? 1 : 0,
                                   pausedProfile: paused ? self.profile : nil)
-                    : nil
+                    : nil,
+                service: service
             )
         }
     }
@@ -163,6 +172,18 @@ public final class SampleService: PulseService, @unchecked Sendable {
     public func conflicts() -> [FanControlConflict] {
         lock.withLock { conflictList }
     }
+
+    public func restartService() throws {
+        try lock.withLock {
+            guard service?.kind == .app else { throw CocoaError(.featureUnsupported) }
+            if restartFails { throw SMCtlClientError("Write requests require root or an admin user.") }
+            restarts += 1
+        }
+    }
+
+    public func installCommandLineTool() throws -> CommandLineToolDTO {
+        CommandLineToolDTO(linkPath: "/usr/local/bin/pulse", target: "/Applications/Pulse.app/Contents/Helpers/pulse")
+    }
 }
 
 extension PulseStore {
@@ -170,8 +191,9 @@ extension PulseStore {
     @MainActor
     /// `stressTest` names a curve whose stress test is shown as running (nothing runs).
     public static func preview(_ service: SampleService = SampleService(), samples: Int = 60,
-                               updates: UpdateCenter? = nil, stressTest: String? = nil) async -> PulseStore {
-        let store = PulseStore(service: service, fallback: nil, updates: updates, memory: { .sample })
+                               updates: UpdateCenter? = nil, serviceSetup: ServiceSetup? = nil,
+                               stressTest: String? = nil) async -> PulseStore {
+        let store = PulseStore(service: service, fallback: nil, updates: updates, serviceSetup: serviceSetup, memory: { .sample })
         if let stressTest {
             store.stressTestDidStart(StressTestModel(profile: stressTest.lowercased(), title: stressTest, service: nil, store: store))
         }

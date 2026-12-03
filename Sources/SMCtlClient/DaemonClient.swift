@@ -4,18 +4,23 @@ import ProductIdentity
 
 public final class DaemonClient {
     private var connection: NSXPCConnection
+    /// The install this client talks to, chosen when it connects: Pulse.app's
+    /// service when launchd has it loaded, otherwise the classic one.
+    public let serviceKind: DaemonServiceKind
 
     /// Called when the running daemon is an older release than this client.
     /// Returns true after replacing it (the CLI runs `sudo pulse daemon install`);
     /// false leaves the usual warning. Set once at startup, before any call.
+    /// Never called for Pulse.app's service: the app updates it itself.
     nonisolated(unsafe) public static var outdatedDaemonHandler: ((_ installed: String) -> Bool)?
 
     public init() {
-        connection = Self.makeConnection()
+        serviceKind = DaemonEndpoint.preferredKind()
+        connection = Self.makeConnection(serviceKind)
     }
 
-    private static func makeConnection() -> NSXPCConnection {
-        let connection = NSXPCConnection(machServiceName: SMCtlProtocolInfo.machServiceName, options: .privileged)
+    private static func makeConnection(_ kind: DaemonServiceKind) -> NSXPCConnection {
+        let connection = NSXPCConnection(machServiceName: kind.machServiceName, options: .privileged)
         connection.remoteObjectInterface = NSXPCInterface(with: PulseDaemonXPCProtocol.self)
         // Resumed exactly once here; a second resume would trap (over-resume).
         connection.resume()
@@ -125,13 +130,14 @@ public final class DaemonClient {
         // active NSXPCConnection is an over-resume and traps (SIGTRAP).
         let semaphore = DispatchSemaphore(value: 0)
         let box = XPCResultBox()
+        let kind = serviceKind
 
         let proxy = connection.remoteObjectProxyWithErrorHandler { error in
             let nsError = error as NSError
             if nsError.domain == NSCocoaErrorDomain, nsError.code == 4099 || nsError.code == 4097 {
                 // Connection invalidated (4099) or interrupted before a reply (4097): the
                 // mach service is not registered with launchd, or the daemon went away.
-                box.error = "\(ProductIdentity.daemonName) is not running. Install it with 'sudo \(ProductIdentity.cliName) daemon install' (check with '\(ProductIdentity.cliName) daemon status')."
+                box.error = Self.notRunningMessage(kind: kind)
             } else {
                 box.error = String(describing: error)
             }
@@ -186,12 +192,19 @@ public final class DaemonClient {
         }
         guard let ping else { return }
 
-        if ping.version != SMCtlProtocolInfo.version {
+        if ping.version != SMCtlProtocolInfo.version, serviceKind == .app {
+            // Pulse.app restarts its own service after an update; the CLI never
+            // replaces it (it may even belong to another copy of Pulse).
+            emit("""
+            note: \(ProductIdentity.cliName) is \(SMCtlProtocolInfo.version) but Pulse.app's service runs \(ping.version).
+            Open Pulse: it restarts its service with its own version.
+            """)
+        } else if ping.version != SMCtlProtocolInfo.version {
             if case .update = DaemonUpdateDecision.decide(daemon: ping.version, client: SMCtlProtocolInfo.version),
                let handler = Self.outdatedDaemonHandler, handler(ping.version) {
                 // The daemon was restarted: the old connection is gone.
                 connection.invalidate()
-                connection = Self.makeConnection()
+                connection = Self.makeConnection(serviceKind)
                 return
             }
             emit("""
@@ -206,6 +219,20 @@ public final class DaemonClient {
             \(InstallChannel.detect(executablePath: Bundle.main.executablePath ?? CommandLine.arguments[0]).upgradeHint)
             """)
         }
+    }
+
+    /// What to do when no daemon answers: look in Pulse when the app's service
+    /// is the one that does not answer or this CLI lives in the app, otherwise
+    /// install the classic service.
+    static func notRunningMessage(kind: DaemonServiceKind,
+                                  executablePath: String = Bundle.main.executablePath ?? CommandLine.arguments[0]) -> String {
+        if kind == .app {
+            return "\(ProductIdentity.daemonName) is not answering. Check it in Pulse › Settings › Service, or run '\(ProductIdentity.cliName) doctor'."
+        }
+        if URL(fileURLWithPath: executablePath).resolvingSymlinksInPath().path.contains(".app/Contents/") {
+            return "\(ProductIdentity.daemonName) is not running. Open Pulse and install fan control from Settings › Service."
+        }
+        return "\(ProductIdentity.daemonName) is not running. Install it with 'sudo \(ProductIdentity.cliName) daemon install' (check with '\(ProductIdentity.cliName) daemon status')."
     }
 
     private func emit(_ message: String) {

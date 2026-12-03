@@ -19,30 +19,33 @@ cask "pulse" do
   app "Pulse.app"
   binary "#{appdir}/Pulse.app/Contents/Helpers/pulse"
 
-  # Pulse is signed ad hoc, not notarized: without this, Gatekeeper blocks it
+  # Pulse is not notarized: without this, Gatekeeper blocks it
   # at the first launch and again after every upgrade.
   postflight_steps do
     run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{appdir}}/Pulse.app"]
   end
 
   # Quitting lets Homebrew reopen Pulse after an upgrade. The fan control service
-  # is left running: Pulse updates it on launch, after asking for your password.
+  # is left running: Pulse restarts it with its new version on launch, without
+  # asking. Removing the app stops it (macOS ties it to the app).
   uninstall quit: "com.stormacq.pulse"
 
+  # The classic paths: a service installed by Pulse 1.2 or earlier, or by pulse-cli.
   zap launchctl: "com.stormacq.pulse.daemon",
       delete:    [
         "/etc/pulse",
         "/Library/LaunchDaemons/com.stormacq.pulse.daemon.plist",
         "/Library/PrivilegedHelperTools/com.stormacq.pulse.daemon",
+        "/Library/PrivilegedHelperTools/com.stormacq.pulse.service",
       ],
       trash:     "~/Library/Preferences/com.stormacq.pulse.plist"
 
   caveats <<~EOS
-    Open Pulse from Applications, then choose Install… to enable fan control
-    (it asks for your password once). Upgrades update the service by themselves.
+    Open Pulse from Applications, then choose Install… to enable fan control:
+    approve it once in System Settings › Login Items. Upgrades update the
+    service by themselves.
 
-    To remove the fan control service with the app:
-      sudo pulse daemon uninstall
-      brew uninstall --cask fstormacq/tap/pulse
+    To remove the fan control service before the app:
+      Pulse › Settings › Service › Uninstall…
   EOS
 end

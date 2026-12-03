@@ -1,0 +1,179 @@
+import Foundation
+import SMCtlClient
+import SMCtlProtocol
+import Testing
+@testable import PulseUI
+
+/// Installing the service with macOS's approval, on a fake `SMAppService`.
+@MainActor
+struct ServiceSetupTests {
+    private let unavailable = DaemonState.unavailable(message: "pulsed is not running.")
+
+    @Test func statusFollowsTheRegistrationWhileNothingAnswers() {
+        #expect(ServiceStatus.derive(registration: .notRegistered, daemon: unavailable, kind: nil, enabledFor: nil) == .notInstalled)
+        #expect(ServiceStatus.derive(registration: .requiresApproval, daemon: unavailable, kind: nil, enabledFor: nil) == .awaitingApproval)
+        #expect(ServiceStatus.derive(registration: .notFound, daemon: unavailable, kind: nil, enabledFor: nil) == .unavailable)
+        #expect(ServiceStatus.derive(registration: .enabled, daemon: unavailable, kind: nil, enabledFor: 3) == .starting)
+        #expect(ServiceStatus.derive(registration: .enabled, daemon: unavailable, kind: nil, enabledFor: 30) == .notResponding,
+                "approved but silent: macOS refuses to run it (stale launcher) or it keeps failing")
+        #expect(ServiceStatus.derive(registration: nil, daemon: .connecting, kind: nil, enabledFor: nil) == .checking)
+    }
+
+    @Test func aRunningServiceIsRunningWhateverItsKind() {
+        let connected = DaemonState.connected(version: "1.3.0")
+        #expect(ServiceStatus.derive(registration: .enabled, daemon: connected, kind: .app, enabledFor: nil) == .running(version: "1.3.0", kind: .app))
+        #expect(ServiceStatus.derive(registration: .notRegistered, daemon: connected, kind: nil, enabledFor: nil) == .running(version: "1.3.0", kind: .classic),
+                "a daemon before 1.3 reports no kind: classic")
+        #expect(ServiceStatus.derive(registration: .requiresApproval, daemon: connected, kind: .classic, enabledFor: nil) == .awaitingApproval,
+                "the move is half done: say what is left")
+    }
+
+    @Test func theRegistrationIsNotAskedWhileTheAppServiceAnswers() {
+        let registrar = CountingRegistrar(.enabled)
+        let setup = ServiceSetup(registrar: registrar)
+        setup.observe(daemon: .connected(version: "1.3.0"), service: DaemonServiceDTO(kind: .app))
+        setup.observe(daemon: .connected(version: "1.3.0"), service: DaemonServiceDTO(kind: .app))
+        #expect(registrar.statusCalls == 0)
+        setup.observe(daemon: unavailable, service: nil)
+        #expect(registrar.statusCalls == 1)
+        // A classic daemon: an occasional look, for a move approved meanwhile.
+        let start = Date()
+        setup.observe(daemon: .connected(version: "1.2.0"), service: nil, now: start.addingTimeInterval(2))
+        #expect(registrar.statusCalls == 1)
+        setup.observe(daemon: .connected(version: "1.2.0"), service: nil, now: start.addingTimeInterval(ServiceSetup.classicCheckInterval + 1))
+        #expect(registrar.statusCalls == 2)
+    }
+
+    @Test func approvedButSilentBecomesNotRespondingAfterTheGrace() {
+        let setup = ServiceSetup.preview(.enabled)
+        let start = Date()
+        setup.observe(daemon: unavailable, service: nil, now: start)
+        #expect(setup.status == .starting)
+        setup.observe(daemon: unavailable, service: nil, now: start.addingTimeInterval(ServiceStatus.startGrace + 1))
+        #expect(setup.status == .notResponding)
+        #expect(setup.suggestedExplainer == .reapprove)
+        setup.observe(daemon: .connected(version: "1.3.0"), service: DaemonServiceDTO(kind: .app), now: start.addingTimeInterval(30))
+        #expect(setup.status == .running(version: "1.3.0", kind: .app))
+    }
+
+    @Test func installingShowsTheExplanationFirstAndCancelDoesNothing() {
+        let registrar = FixedRegistrar(.notRegistered)
+        let setup = ServiceSetup(registrar: registrar)
+        var shown: [ServiceExplainer] = []
+        setup.presentExplainer = { shown.append($0) }
+        setup.observe(daemon: unavailable, service: nil)
+        #expect(setup.suggestedExplainer == .install)
+        setup.begin(.install)
+        #expect(shown == [.install])
+        // Cancel closes the window: nothing reaches macOS.
+        #expect(registrar.log.isEmpty)
+        #expect(registrar.status() == .notRegistered)
+    }
+
+    @Test func continueRegistersThenOpensLoginItems() async {
+        let registrar = FixedRegistrar(.notRegistered)
+        let setup = ServiceSetup(registrar: registrar)
+        var refreshed = 0
+        setup.onChange = { refreshed += 1 }
+        await setup.confirm(.install)
+        #expect(registrar.log == ["register", "openLoginItems"])
+        #expect(setup.registration == .requiresApproval)
+        #expect(setup.error == nil)
+        #expect(refreshed == 1)
+        setup.observe(daemon: unavailable, service: nil)
+        #expect(setup.status == .awaitingApproval)
+    }
+
+    @Test func approvingAgainForgetsTheOldApprovalFirst() async {
+        let registrar = FixedRegistrar(.enabled)
+        let setup = ServiceSetup(registrar: registrar)
+        await setup.confirm(.reapprove)
+        #expect(registrar.log == ["unregister", "register", "openLoginItems"])
+    }
+
+    @Test func movingAClassicInstallRegistersTheAppService() async {
+        let registrar = FixedRegistrar(.notRegistered)
+        let setup = ServiceSetup(registrar: registrar)
+        setup.observe(daemon: .connected(version: "1.2.0"), service: nil)
+        #expect(setup.status == .running(version: "1.2.0", kind: .classic))
+        #expect(setup.suggestedExplainer == .migrate)
+        await setup.confirm(.migrate)
+        #expect(registrar.log == ["register", "openLoginItems"])
+        setup.observe(daemon: .connected(version: "1.2.0"), service: nil)
+        #expect(setup.status == .awaitingApproval)
+    }
+
+    @Test func aBuildWithoutTheServiceOffersNothing() async {
+        let setup = ServiceSetup.preview(.notFound)
+        setup.observe(daemon: unavailable, service: nil)
+        #expect(setup.status == .unavailable)
+        #expect(setup.suggestedExplainer == nil)
+        setup.observe(daemon: .connected(version: "1.2.0"), service: nil)
+        #expect(setup.suggestedExplainer == nil, "no move offered either")
+        await setup.confirm(.install)
+        #expect(setup.error != nil)
+    }
+
+    @Test func uninstallUnregistersWithoutAPassword() async {
+        let registrar = FixedRegistrar(.enabled)
+        let setup = ServiceSetup(registrar: registrar)
+        await setup.uninstall()
+        #expect(registrar.log == ["unregister"])
+        #expect(setup.registration == .notRegistered)
+    }
+
+    @Test func restartAndTheCommandGoThroughTheService() async {
+        let service = SampleService()
+        let setup = ServiceSetup.preview(.enabled, service: service)
+        #expect(await setup.installCommandLineTool())
+        service.restartFails = true
+        await setup.restart()
+        #expect(setup.error?.contains("did not restart") == true)
+    }
+
+    @Test func theStoreFeedsTheSetup() async {
+        let registrar = FixedRegistrar(.requiresApproval)
+        let store = PulseStore(service: SampleService(failing: true), fallback: nil, serviceSetup: ServiceSetup(registrar: registrar))
+        await store.refresh()
+        #expect(store.serviceSetup.status == .awaitingApproval)
+    }
+}
+
+/// Counts status queries (each one is a call into macOS).
+private final class CountingRegistrar: ServiceRegistrar, @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls = 0
+    private let state: ServiceRegistration
+    init(_ state: ServiceRegistration) { self.state = state }
+    var statusCalls: Int { lock.withLock { calls } }
+    func status() -> ServiceRegistration { lock.withLock { calls += 1; return state } }
+    func register() throws {}
+    func unregister() async throws {}
+    func openLoginItems() {}
+}
+
+/// The service is installed, updated and removed with `SMAppService`: no
+/// administrator script (`osascript … with administrator privileges`) is left
+/// in the app, whose dialog says Apple could not check it for malware.
+struct NoAdministratorScriptTests {
+    @Test func theAppRunsNoAdministratorScript() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources")
+        let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+            .compactMap { $0 as? URL }
+            .filter { $0.pathExtension == "swift" }
+        #expect(files.count > 20)
+        for file in files {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            for forbidden in ["osascript", "with administrator privileges", "AuthorizationExecuteWithPrivileges", "NSAppleScript"] {
+                #expect(!text.contains(forbidden), "\(file.lastPathComponent) contains \(forbidden)")
+            }
+        }
+    }
+
+    @Test func theAppNoLongerAsksForAppleEvents() throws {
+        let plist = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources/Info.plist")
+        #expect(!(try String(contentsOf: plist, encoding: .utf8)).contains("NSAppleEventsUsageDescription"))
+    }
+}

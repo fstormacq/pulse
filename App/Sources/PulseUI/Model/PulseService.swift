@@ -22,6 +22,11 @@ public protocol PulseService: Sendable {
     /// Switches to a stress test's profile under test; the daemon puts the
     /// replaced profile back if the app dies before the run restores it.
     func activateForStressTest(profile: String) throws
+    /// Pulse.app's service only: exits so launchd starts the app's current
+    /// `pulsed` (after an update).
+    func restartService() throws
+    /// Pulse.app's service only: links /usr/local/bin/pulse to the app's CLI.
+    func installCommandLineTool() throws -> CommandLineToolDTO
 }
 
 extension PulseService {
@@ -35,6 +40,14 @@ extension PulseService {
 
     public func activateForStressTest(profile: String) throws {
         try activate(profile: profile)
+    }
+
+    public func restartService() throws {
+        throw CocoaError(.featureUnsupported)
+    }
+
+    public func installCommandLineTool() throws -> CommandLineToolDTO {
+        throw CocoaError(.featureUnsupported)
     }
 }
 
@@ -73,6 +86,8 @@ public final class DaemonPulseService: PulseService, @unchecked Sendable {
     }
     public func setFanLease(_ action: FanLeaseAction) throws { try withClient { try $0.setFanLease(action) } }
     public func activateForStressTest(profile: String) throws { try withClient { try $0.setFanProfile(profile, temporary: true) } }
+    public func restartService() throws { try withClient { try $0.restartService() } }
+    public func installCommandLineTool() throws -> CommandLineToolDTO { try withClient { try $0.installCommandLineTool() } }
 }
 
 /// Read-only fallback when the daemon is not installed: reads the SMC directly,

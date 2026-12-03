@@ -1,0 +1,261 @@
+import Foundation
+import Observation
+import ProductIdentity
+import SMCtlClient
+import SMCtlProtocol
+
+/// Which explanation Pulse shows before it asks macOS for the service.
+public enum ServiceExplainer: String, CaseIterable, Equatable, Sendable {
+    /// First install.
+    case install
+    /// A classic install (an administrator script, Pulse 1.2 and earlier) runs:
+    /// replace it with the app's service.
+    case migrate
+    /// The service is approved but macOS no longer runs it (or the approval was
+    /// turned off): register it again, which asks for approval again.
+    case reapprove
+}
+
+/// The fan control service as the user sees it.
+public enum ServiceStatus: Equatable, Sendable {
+    /// No poll yet.
+    case checking
+    /// The daemon answers. `classic`: installed by an administrator script
+    /// (Pulse 1.2 and earlier, or `sudo pulse daemon install`).
+    case running(version: String, kind: DaemonServiceKind)
+    case notInstalled
+    /// Registered; macOS waits for the switch in System Settings › Login Items.
+    case awaitingApproval
+    /// Approved a moment ago; the daemon has not answered yet.
+    case starting
+    /// Approved, yet nothing answers: macOS refuses to run it (the launcher
+    /// changed), or it keeps failing. Approving it again fixes the first case.
+    case notResponding
+    /// This copy of Pulse has no service to install (an ad hoc development build).
+    case unavailable
+
+    /// How long an approved service may take to answer before it counts as not responding.
+    static let startGrace: TimeInterval = 20
+
+    static func derive(registration: ServiceRegistration?, daemon: DaemonState, kind: DaemonServiceKind?,
+                       enabledFor: TimeInterval?) -> ServiceStatus {
+        switch daemon {
+        case .connecting:
+            return .checking
+        case .connected(let version):
+            let kind = kind ?? .classic
+            // The classic service runs, and the app's waits for approval: the
+            // move is half done, say what is left to do.
+            if kind == .classic, registration == .requiresApproval { return .awaitingApproval }
+            return .running(version: version, kind: kind)
+        case .unavailable:
+            switch registration {
+            case .requiresApproval: return .awaitingApproval
+            case .enabled: return (enabledFor ?? 0) < startGrace ? .starting : .notResponding
+            case .notFound: return .unavailable
+            case .notRegistered, nil: return .notInstalled
+            }
+        }
+    }
+
+    public var isRunning: Bool {
+        if case .running = self { return true }
+        return false
+    }
+}
+
+/// Installs Pulse's service with macOS's own approval (`SMAppService`), after
+/// an explanation; removes it; restarts it; links the `pulse` command through it.
+/// No administrator script anywhere.
+@MainActor
+@Observable
+public final class ServiceSetup {
+    public private(set) var status: ServiceStatus = .checking
+    public private(set) var registration: ServiceRegistration?
+    /// The running service's install, for Settings.
+    public private(set) var service: DaemonServiceDTO?
+    public private(set) var working = false
+    public var error: String?
+
+    /// Shows the explanation window; the app sets it (`ServiceExplainerWindowController`).
+    /// Its Continue calls `confirm(_:)`; Cancel does nothing.
+    @ObservationIgnored public var presentExplainer: (@MainActor (ServiceExplainer) -> Void)?
+    /// Polls the daemon again after a change (set by the store).
+    @ObservationIgnored var onChange: (@MainActor () async -> Void)?
+    @ObservationIgnored let registrar: any ServiceRegistrar
+    @ObservationIgnored private let pulseService: (any PulseService)?
+    @ObservationIgnored private var enabledSince: Date?
+    @ObservationIgnored private var lastRegistrationCheck: Date?
+    static let classicCheckInterval: TimeInterval = 10
+
+    public init(registrar: any ServiceRegistrar, service: (any PulseService)? = nil) {
+        self.registrar = registrar
+        self.pulseService = service
+    }
+
+    /// The real one, on the store's service.
+    public static func live(service: any PulseService) -> ServiceSetup {
+        ServiceSetup(registrar: AppServiceRegistrar(), service: service)
+    }
+
+    /// Fixed states for previews, snapshots and tests.
+    public static func preview(_ registration: ServiceRegistration = .enabled, service: (any PulseService)? = nil) -> ServiceSetup {
+        ServiceSetup(registrar: FixedRegistrar(registration), service: service)
+    }
+
+    // MARK: Polling
+
+    /// Called by the store after each poll. Asks macOS for the registration only
+    /// when the answer matters: a running app service needs no check.
+    func observe(daemon: DaemonState, service: DaemonServiceDTO?, now: Date = Date()) {
+        let kind = daemon.isConnected ? (service?.kind ?? .classic) : nil
+        var registration = self.registration
+        // A classic daemon runs the fans: its move only needs an occasional look.
+        let due = kind != .classic || lastRegistrationCheck.map { now.timeIntervalSince($0) >= Self.classicCheckInterval } ?? true
+        if daemon != .connecting, kind != .app, due {
+            registration = registrar.status()
+            lastRegistrationCheck = now
+        }
+        if registration == .enabled, !daemon.isConnected {
+            if enabledSince == nil { enabledSince = now }
+        } else {
+            enabledSince = nil
+        }
+        let next = ServiceStatus.derive(registration: registration, daemon: daemon, kind: kind,
+                                        enabledFor: enabledSince.map { now.timeIntervalSince($0) })
+        if registration != self.registration { self.registration = registration }
+        if next != status { status = next }
+        let running = daemon.isConnected ? (service ?? DaemonServiceDTO(kind: .classic)) : nil
+        if running != self.service { self.service = running }
+    }
+
+    /// What the popover and Settings offer for the current status.
+    public var suggestedExplainer: ServiceExplainer? {
+        switch status {
+        case .notInstalled: .install
+        case .running(_, .classic): registration == .notFound ? nil : .migrate
+        case .notResponding: .reapprove
+        case .checking, .running, .awaitingApproval, .starting, .unavailable: nil
+        }
+    }
+
+    // MARK: Actions
+
+    /// Shows the explanation first; nothing is asked of macOS before Continue.
+    public func begin(_ explainer: ServiceExplainer) {
+        error = nil
+        presentExplainer?(explainer)
+    }
+
+    /// The explanation's Continue: registers the service, then opens System
+    /// Settings › Login Items when macOS waits for the approval.
+    public func confirm(_ explainer: ServiceExplainer) async {
+        working = true
+        error = nil
+        let registrar = self.registrar
+        let result: Result<ServiceRegistration, Error> = await Task.detached {
+            do {
+                // Registering again does nothing for an approved service: it
+                // has to be forgotten first to be approved again.
+                if explainer == .reapprove { try? await registrar.unregister() }
+                try registrar.register()
+                return .success(registrar.status())
+            } catch {
+                return .failure(error)
+            }
+        }.value
+        switch result {
+        case .success(let registration):
+            self.registration = registration
+            if registration == .requiresApproval { registrar.openLoginItems() }
+        case .failure(let failure):
+            error = "macOS did not register the service: \(failure.localizedDescription)"
+        }
+        working = false
+        await onChange?()
+    }
+
+    public func openLoginItems() {
+        registrar.openLoginItems()
+    }
+
+    /// Stops and removes the service: macOS takes the fans back. No password.
+    public func uninstall() async {
+        working = true
+        error = nil
+        let registrar = self.registrar
+        do {
+            try await Task.detached { try await registrar.unregister() }.value
+            registration = registrar.status()
+        } catch {
+            self.error = "The service was not removed: \(error.localizedDescription)"
+        }
+        working = false
+        await onChange?()
+    }
+
+    /// Restarts the app's service, so it runs this copy's `pulsed`.
+    public func restart() async {
+        guard let pulseService else { return }
+        working = true
+        error = nil
+        do {
+            try await Task.detached { try pulseService.restartService() }.value
+            // It exits after replying; launchd starts it again within seconds.
+            try? await Task.sleep(for: .seconds(3))
+        } catch {
+            self.error = "The service did not restart: \(error.localizedDescription)"
+        }
+        working = false
+        await onChange?()
+    }
+
+    /// Links /usr/local/bin/pulse to this app's CLI, through the service (root).
+    @discardableResult
+    public func installCommandLineTool() async -> Bool {
+        guard let pulseService else { return false }
+        working = true
+        error = nil
+        defer { working = false }
+        do {
+            _ = try await Task.detached { try pulseService.installCommandLineTool() }.value
+            return true
+        } catch {
+            self.error = "The \(ProductIdentity.cliName) command was not installed: \(error.localizedDescription)"
+            return false
+        }
+    }
+}
+
+/// A registrar stuck in one state, which `register` and `unregister` move like
+/// macOS would. For previews, snapshots and tests.
+public final class FixedRegistrar: ServiceRegistrar, @unchecked Sendable {
+    private let lock = NSLock()
+    private var state: ServiceRegistration
+    private var calls: [String] = []
+
+    public init(_ state: ServiceRegistration) { self.state = state }
+
+    /// What was asked, in order: "register", "unregister", "openLoginItems".
+    public var log: [String] { lock.withLock { calls } }
+
+    public func set(_ registration: ServiceRegistration) { lock.withLock { state = registration } }
+    public func status() -> ServiceRegistration { lock.withLock { state } }
+
+    public func register() throws {
+        try lock.withLock {
+            calls.append("register")
+            if state == .notFound { throw InstallerError("Not found.") }
+            if state == .notRegistered { state = .requiresApproval }
+        }
+    }
+
+    public func unregister() async throws {
+        lock.withLock {
+            calls.append("unregister")
+            if state != .notFound { state = .notRegistered }
+        }
+    }
+
+    public func openLoginItems() { lock.withLock { calls.append("openLoginItems") } }
+}

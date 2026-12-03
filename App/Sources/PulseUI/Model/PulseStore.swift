@@ -100,6 +100,8 @@ public final class PulseStore {
 
     /// New releases and the service's version (see `UpdateCenter`).
     public let updates: UpdateCenter
+    /// Installing, approving and removing the service (see `ServiceSetup`).
+    public let serviceSetup: ServiceSetup
     /// The stress test running from Settings, if any. It owns the fan profile
     /// until it ends: switching would make its readings measure another curve.
     public private(set) var stressTest: StressTestModel?
@@ -113,14 +115,24 @@ public final class PulseStore {
     public var canSwitchProfile: Bool { canControlFans && stressTest == nil }
 
     public init(service: any PulseService = DaemonPulseService(), fallback: DirectSensorService? = DirectSensorService(),
-                updates: UpdateCenter? = nil, memory: @escaping @Sendable () -> MemoryStatus? = MemoryStatus.current,
+                updates: UpdateCenter? = nil, serviceSetup: ServiceSetup? = nil,
+                memory: @escaping @Sendable () -> MemoryStatus? = MemoryStatus.current,
                 keepCurvesRunning: @escaping @Sendable () -> Bool = { UserDefaults.standard.bool(forKey: SettingsKey.keepCurvesRunning) }) {
         self.service = service
         self.fallback = fallback
         self.readMemory = memory
         self.keepCurvesRunning = keepCurvesRunning
         self.updates = updates ?? .inert()
+        self.serviceSetup = serviceSetup ?? .preview(.notRegistered, service: service)
         self.updates.onServiceUpdated = { [weak self] in await self?.refresh(forceLists: true) }
+        self.serviceSetup.onChange = { [weak self] in await self?.refresh(forceLists: true) }
+    }
+
+    /// The app's own store: the daemon over XPC, macOS's service registration,
+    /// and update checks.
+    public static func live() -> PulseStore {
+        let service = DaemonPulseService()
+        return PulseStore(service: service, updates: .live(service: service), serviceSetup: .live(service: service))
     }
 
     // MARK: Polling
@@ -189,10 +201,13 @@ public final class PulseStore {
             self.telemetry = telemetry
             if let event = safetyTracker.update(telemetry) { emitSafetyEvent(event) }
             assignIfChanged(\.daemonState, .connected(version: telemetry.daemonVersion))
-            updates.observe(daemonVersion: telemetry.daemonVersion, latestFromDaemon: telemetry.latestVersion, now: now)
+            updates.observe(daemonVersion: telemetry.daemonVersion, service: telemetry.service,
+                            latestFromDaemon: telemetry.latestVersion, now: now)
+            serviceSetup.observe(daemon: daemonState, service: telemetry.service, now: now)
         case .failure(let error):
             updates.observe(daemonVersion: nil, latestFromDaemon: nil, now: now)
             assignIfChanged(\.daemonState, .unavailable(message: Self.describe(error)))
+            serviceSetup.observe(daemon: daemonState, service: nil, now: now)
             assignIfChanged(\.curves, [])
             assignIfChanged(\.invalidCurves, [:])
             if let fallback {

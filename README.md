@@ -46,7 +46,7 @@ No Homebrew? Download `Pulse-<version>.zip` from the [latest release](https://gi
 ### First launch
 
 1. **Open Pulse** from Applications. It lives in the menu bar, not in the Dock.
-2. **Click the Pulse icon**, then **Install…**, and enter your password. This installs the small service that drives the fans. Until then, Pulse only shows temperatures.
+2. **Click the Pulse icon**, then **Install…**. Pulse explains what it installs, then macOS asks you to turn Pulse on in **System Settings › Login Items**, with Touch ID or your password. This installs the small service that drives the fans. Until then, Pulse only shows temperatures.
 3. **Pick a profile.** *Balanced* is a good start.
 
 To have Pulse start with your Mac, turn on **Open Pulse at login** in Settings › General.
@@ -176,7 +176,7 @@ Pulse tells you when a new version is out, in the popover and in `pulse`. To upd
 $ brew upgrade --cask fstormacq/tap/pulse        # or: brew upgrade fstormacq/tap/pulse-cli
 ```
 
-The fan service updates itself: the next time Pulse starts, it asks for your password once and installs its new version. Your profiles and curves are kept. With the command line only, the next `pulse` command does the same through `sudo`.
+The fan service updates itself: the next time Pulse starts, it restarts its service with the new version, without asking anything. Your profiles and curves are kept. Coming from Pulse 1.2 or earlier, Pulse asks once to move its service into **System Settings › Login Items**. With the command line only, the next `pulse` command updates the service through `sudo`.
 
 ## How Pulse keeps your Mac safe
 
@@ -189,18 +189,16 @@ The fan service updates itself: the next time Pulse starts, it asks for your pas
 
 ## Uninstall
 
-Remove the service first, then the app:
+Remove the service first, then the app: **Settings › Service › Uninstall…** (no password: the service hands the fans back to macOS), then drag Pulse to the Trash or run `brew uninstall --cask fstormacq/tap/pulse`. Moving Pulse to the Trash also stops its service.
+
+`brew uninstall --zap --cask fstormacq/tap/pulse` also deletes `/etc/pulse` and Pulse's preferences.
+
+Command line only:
 
 ```console
 $ sudo pulse daemon uninstall      # stops the service and hands the fans back to macOS
-$ brew uninstall --cask fstormacq/tap/pulse      # or: brew uninstall fstormacq/tap/pulse-cli
+$ brew uninstall fstormacq/tap/pulse-cli
 ```
-
-Without Homebrew: **Settings › Service › Uninstall…**, then drag Pulse to the Trash.
-
-`brew uninstall --zap --cask fstormacq/tap/pulse` does both, and also deletes `/etc/pulse` and Pulse's preferences.
-
-If you trash Pulse or run `brew uninstall` without removing the service, the fans go back to macOS when Pulse quits, but the service stays installed, idle. Remove it with `sudo pulse daemon uninstall` if you still have the command, or reinstall Pulse and use **Settings › Service › Uninstall…**. To keep using the service from Terminal alone, run `pulse fan follow-app off`: curves then run without the app. With **Keep curves running when Pulse is closed** on, the service keeps applying your curve until you remove it.
 
 ## Help
 

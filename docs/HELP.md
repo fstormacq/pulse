@@ -116,7 +116,7 @@ The Mac then stays on Auto and Pulse notifies you. It means the cooling could no
 
 When a new version is out, the menu bar popover says so, with the command to run in Terminal (`brew upgrade --cask fstormacq/tap/pulse`) or a link to download it. *Later* hides the notice until the next version; **Settings › About** still shows it.
 
-After an update, Pulse replaces the fan control service with its own version the next time it starts. macOS asks for your password once. If you cancel, the popover shows *The fan control service is out of date* with an *Update…* button. Your profile, curves and settings are kept. With the command line only (`brew upgrade fstormacq/tap/pulse-cli`), the next `pulse` command in Terminal does the same through `sudo`.
+After an update, Pulse restarts its fan control service with its own version the next time it starts, without asking anything; macOS has the fans for a few seconds. If the restart fails, the popover shows *The fan control service is out of date* with a *Restart Service* button. Your profile, curves and settings are kept. Coming from Pulse 1.2 or earlier, the popover offers to move the service into Pulse: one approval in **System Settings › Login Items**, and later updates don't ask again. With the command line only (`brew upgrade fstormacq/tap/pulse-cli`), the next `pulse` command in Terminal updates the service through `sudo`.
 
 ## If something looks wrong
 

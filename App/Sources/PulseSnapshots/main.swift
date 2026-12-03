@@ -56,19 +56,32 @@ func main() async {
     let macBookPro = await PulseStore.preview(SampleService(profile: "performance", fanRanges: SampleService.macBookProFans))
     let fanless = await PulseStore.preview(SampleService(fanRanges: []))
     let stressing = await PulseStore.preview(SampleService(profile: "night"), stressTest: "Night")
-    // After an upgrade to 1.0.0: the password prompt was cancelled (daemon 0.2.4
-    // still runs), and the daemon has seen 1.1.0 on GitHub.
+    // After an upgrade to 1.0.0: the service (0.9.0) did not restart, and it has
+    // seen 1.1.0 on GitHub.
     let upgradeService = SampleService()
     upgradeService.latestVersion = "v1.1.0"
-    let upgraded = UpdateCenter(appVersion: "1.0.0", channel: .cask, defaults: UserDefaults(suiteName: "pulse.snapshots.updates")!,
-                                installer: { _ in false }, fetchLatest: { nil })
+    upgradeService.daemonVersion = "0.9.0"
+    let upgraded = UpdateCenter(appVersion: "1.0.0", bundlePath: "/Applications/Pulse.app", channel: .cask,
+                                defaults: UserDefaults(suiteName: "pulse.snapshots.updates")!,
+                                restarter: { throw InstallerError("Write requests require root or an admin user.") }, fetchLatest: { nil })
     UserDefaults(suiteName: "pulse.snapshots.updates")!.removePersistentDomain(forName: "pulse.snapshots.updates")
     let updates = await PulseStore.preview(upgradeService, samples: 3, updates: upgraded)
     try? await Task.sleep(for: .milliseconds(200))
 
+    // The service's install states.
+    let approval = await PulseStore.preview(SampleService(failing: true), serviceSetup: .preview(.requiresApproval))
+    let stale = await PulseStore.preview(SampleService(failing: true), serviceSetup: .preview(.enabled))
+    let noService = await PulseStore.preview(SampleService(failing: true), serviceSetup: .preview(.notFound))
+    let classicService = SampleService()
+    classicService.service = nil
+    classicService.daemonVersion = "1.2.0"
+    classicService.leaseSupported = false
+    let classic = await PulseStore.preview(classicService, samples: 3, serviceSetup: .preview(.notRegistered))
+
     for (name, store) in [("popover", normal), ("popover-readonly", readOnly), ("popover-alerts", alerts),
                           ("popover-macbookpro", macBookPro), ("popover-fanless", fanless), ("popover-updates", updates),
-                          ("popover-stress", stressing)] {
+                          ("popover-stress", stressing), ("popover-approval", approval), ("popover-not-responding", stale),
+                          ("popover-no-service", noService), ("popover-classic", classic)] {
         for scheme in [ColorScheme.light, .dark] {
             await render(PopoverView(store: store), scheme: scheme, to: output.appendingPathComponent("\(name)-\(scheme == .dark ? "dark" : "light").png"))
         }
@@ -153,10 +166,18 @@ func main() async {
     let oldService = SampleService()
     oldService.leaseSupported = false
     let oldDaemon = await PulseStore.preview(oldService, samples: 3)
-    for (name, store) in [("service", normal), ("service-old", oldDaemon)] {
+    for (name, store) in [("service", normal), ("service-old", oldDaemon), ("service-not-installed", readOnly),
+                          ("service-approval", approval), ("service-not-responding", stale), ("service-classic", classic)] {
         for scheme in [ColorScheme.light, .dark] {
             await render(SettingsView(store: store, pane: .service), scheme: scheme,
                          to: output.appendingPathComponent("settings-\(name)-\(scheme == .dark ? "dark" : "light").png"))
+        }
+    }
+    // What Pulse explains before macOS asks for the approval.
+    for explainer in ServiceExplainer.allCases {
+        for scheme in [ColorScheme.light, .dark] {
+            await render(ServiceExplainerView(explainer: explainer), scheme: scheme,
+                         to: output.appendingPathComponent("service-explainer-\(explainer.rawValue)-\(scheme == .dark ? "dark" : "light").png"))
         }
     }
     // Sensors section on a MacBook, with a slower pace on battery.

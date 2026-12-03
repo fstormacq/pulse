@@ -16,6 +16,13 @@ public protocol PulseDaemonXPCProtocol: SMCtlDaemonXPCProtocol {
     /// Only call it when `TelemetryDTO.fanLease` is present: an older daemon
     /// does not know the method and would drop the message.
     func setFanLease(_ requestData: Data, withReply reply: @escaping (Data?, String?) -> Void)
+    /// Hands the fans back to macOS and exits, so launchd starts the app's
+    /// current `pulsed` through the launcher (after an app update). App
+    /// installs only; only call it when `TelemetryDTO.service` is present.
+    func restartService(withReply reply: @escaping (Data?, String?) -> Void)
+    /// Links /usr/local/bin/pulse to the CLI inside the app bundle the service
+    /// runs from (`CommandLineToolDTO`). App installs only, like `restartService`.
+    func installCommandLineTool(withReply reply: @escaping (Data?, String?) -> Void)
 }
 
 /// What the app asks of the daemon about its fan lease.
@@ -177,6 +184,8 @@ public struct TelemetryDTO: Codable, Equatable, Sendable {
     /// The fan lease for the connection that asked; nil from daemons that
     /// predate it, which must then never receive `setFanLease`.
     public var fanLease: FanLeaseDTO?
+    /// How the daemon was installed; nil from daemons that predate it (classic).
+    public var service: DaemonServiceDTO?
 
     /// The interval in effect right now.
     public var currentSamplingInterval: Int? {
@@ -197,7 +206,8 @@ public struct TelemetryDTO: Codable, Equatable, Sendable {
         batterySamplingInterval: Int? = nil,
         onBattery: Bool? = nil,
         latestVersion: String? = nil,
-        fanLease: FanLeaseDTO? = nil
+        fanLease: FanLeaseDTO? = nil,
+        service: DaemonServiceDTO? = nil
     ) {
         self.timestamp = timestamp
         self.daemonVersion = daemonVersion
@@ -213,6 +223,7 @@ public struct TelemetryDTO: Codable, Equatable, Sendable {
         self.onBattery = onBattery
         self.latestVersion = latestVersion
         self.fanLease = fanLease
+        self.service = service
     }
 }
 

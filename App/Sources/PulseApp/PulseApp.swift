@@ -14,7 +14,8 @@ struct PulseApp: App {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let store = PulseStore(updates: .live())
+    private let store = PulseStore.live()
+    private var explainer: ServiceExplainerWindowController?
     private var statusItem: StatusItemController?
     private var settings: SettingsWindowController?
     private var safetyNotifier: SafetyNotifier?
@@ -26,6 +27,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let settings = SettingsWindowController(store: store, automation: automation)
         self.settings = settings
         statusItem = StatusItemController(store: store) { settings.show($0) }
+        let explainer = ServiceExplainerWindowController(setup: store.serviceSetup)
+        self.explainer = explainer
+        store.serviceSetup.presentExplainer = { explainer.show($0) }
         safetyNotifier = SafetyNotifier(store: store)
         store.start()
     }

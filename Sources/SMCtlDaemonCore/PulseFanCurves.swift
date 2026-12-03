@@ -468,7 +468,8 @@ extension SmctlDaemon {
                 batterySamplingInterval: config.fan.battery_interval,
                 onBattery: onBattery,
                 latestVersion: latestKnownVersion,
-                fanLease: fanLeaseLocked(owner: leaseOwner)
+                fanLease: fanLeaseLocked(owner: leaseOwner),
+                service: service
             )
         }
     }

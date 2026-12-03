@@ -411,6 +411,12 @@ public final class SmctlDaemon: @unchecked Sendable {
     private var updateTimer: DispatchSourceTimer?
     /// Read on `queue` (ping and telemetry).
     var latestKnownVersion: String?
+    /// How this daemon was installed (app service or classic), reported to
+    /// clients. Set by the entry point before `start()`, never changed after.
+    public var service = DaemonServiceDTO(kind: .classic)
+    /// Ends the process after handing the hardware back (`restartService`);
+    /// replaced in tests.
+    var terminate: @Sendable () -> Void = {}
     private var powerConnection: io_connect_t = 0
     private var powerNotificationPort: IONotificationPortRef?
     private var powerNotifier: io_object_t = 0
@@ -418,7 +424,7 @@ public final class SmctlDaemon: @unchecked Sendable {
     private let backend: (any SMCWriteBackend)?
     let reader: SensorReader?
 
-    public convenience init() {
+    public convenience init(service: DaemonServiceDTO = DaemonServiceDTO(kind: .classic)) {
         var backend: SMCConnection?
         var initialError: String?
         do {
@@ -435,6 +441,11 @@ public final class SmctlDaemon: @unchecked Sendable {
             configPath: ProductIdentity.configPath,
             initialError: initialError
         )
+        self.service = service
+        terminate = { [weak self] in
+            guard let self else { exit(0) }
+            smctldExit(daemon: self)
+        }
     }
 
     /// Designated initializer with injectable seams; tests drive the daemon with a
@@ -534,7 +545,8 @@ public final class SmctlDaemon: @unchecked Sendable {
                 lastEvaluation: lastEvaluation,
                 // A config parse failure is more actionable than a transient runtime
                 // error and persists until the user fixes the file, so it wins.
-                lastError: configError ?? lastError
+                lastError: configError ?? lastError,
+                service: service
             )
         }
     }
@@ -1650,7 +1662,7 @@ final class XPCService: NSObject, SMCtlDaemonXPCProtocol {
         }
     }
 
-    private func authorizeWrite() throws {
+    func authorizeWrite() throws {
         guard let connection else {
             throw DaemonError.unauthorized
         }
@@ -1733,7 +1745,12 @@ public final class ListenerDelegate: NSObject, NSXPCListenerDelegate {
 /// Termination hook for the executable entry point: log, restore hardware
 /// defaults, then exit. Lives in the core so the entry point stays logic-free.
 public func smctldHandleTermination(daemon: SmctlDaemon) -> Never {
-    logger.notice("Received termination signal; restoring hardware defaults")
+    smctldExit(daemon: daemon)
+}
+
+/// Every exit hands the fans and the charger back to macOS first.
+func smctldExit(daemon: SmctlDaemon) -> Never {
+    logger.notice("Exiting; restoring hardware defaults")
     daemon.restoreHardwareDefaultsBestEffort()
     exit(0)
 }

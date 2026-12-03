@@ -58,6 +58,11 @@ jobs:
       - name: Swift version
         run: swift --version
 
+      - name: Committed launcher
+        # The release copies packaging/launcher/pulse-launcher as is: its bytes
+        # must match its checksum and it must pin the recorded certificate.
+        run: scripts/signing/check-launcher.sh
+
       - name: Test both packages
         # Mock-based by design: CI VMs have no AppleSMC service, and the app's
         # tests run on SampleService fakes (no SMC, no daemon, no privileges).

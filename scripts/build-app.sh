@@ -1,12 +1,47 @@
 #!/bin/bash
 # Builds dist/Pulse.app: the menu bar app with the pulse CLI and the pulsed
-# daemon bundled in Contents/Helpers, ad-hoc signed.
+# daemon bundled in Contents/Helpers, and the service Pulse registers with
+# SMAppService (Contents/Library/LaunchDaemons, run by Contents/MacOS/pulse-launcher).
 #   scripts/build-app.sh
 # The version comes from Sources/ProductIdentity/PulseVersion.swift (set it first
 # with scripts/set-version.sh for a release); a plain build is 0.0.0-dev.
+#
+# Signing (scripts/signing/common.sh, CONTRIBUTING.md › Signing):
+#   PULSE_SIGNING_KEYCHAIN set (import-identity.sh): the release certificate and the
+#     committed launcher, which must pin it;
+#   else the development identity (make-identity.sh --dev), with a launcher built
+#     for it on this Mac;
+#   else ad hoc, without the service: such a build can't install fan control.
+# PULSE_RELEASE=1 (package.sh) accepts the release certificate only.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+source "$ROOT/scripts/signing/common.sh"
+pulse_signing_setup
+if [[ "${PULSE_RELEASE:-}" == 1 && "$SIGN_MODE" != release ]]; then
+    echo "error: a release is signed with the \"$PULSE_RELEASE_CERT_NAME\" certificate: load it with" >&2
+    echo "       scripts/signing/import-identity.sh and export what it prints (CONTRIBUTING.md › Signing)." >&2
+    exit 1
+fi
+case "$SIGN_MODE" in
+release)
+    if ! reason="$(pulse_launcher_matches "$LAUNCHER_DIR" "$SIGN_SHA1")"; then
+        echo "error: the committed launcher can't run pulsed signed by this certificate: $reason" >&2
+        echo "       Build it once with scripts/signing/build-launcher.sh --release (CONTRIBUTING.md › Signing)." >&2
+        exit 1
+    fi
+    ;;
+dev)
+    if ! pulse_launcher_matches "$LAUNCHER_DIR" "$SIGN_SHA1" >/dev/null; then
+        echo "==> Building the development launcher (pinned to \"$PULSE_DEV_CERT_NAME\")"
+        "$ROOT/scripts/signing/build-launcher.sh" --dev >/dev/null
+    fi
+    ;;
+adhoc)
+    echo "==> No signing identity: an ad hoc build, which can't install the fan control service."
+    echo "    For one that can: scripts/signing/make-identity.sh --dev"
+    ;;
+esac
 if [[ $# -gt 0 ]]; then
     echo "error: build-app.sh no longer takes a version; run scripts/set-version.sh $1 first" >&2
     exit 1
@@ -44,6 +79,13 @@ rm -rf "$APP"
 mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Helpers" "$CONTENTS/Resources"
 cp "$ROOT/App/.build/release/Pulse" "$CONTENTS/MacOS/Pulse"
 cp "$ROOT/.build/release/pulse" "$ROOT/.build/release/pulsed" "$CONTENTS/Helpers/"
+if [[ "$SIGN_MODE" != adhoc ]]; then
+    # The launcher, copied as is (-p keeps its date too): macOS pins its exact bytes.
+    cp -p "$LAUNCHER_DIR/$PULSE_LAUNCHER_NAME" "$CONTENTS/MacOS/$PULSE_LAUNCHER_NAME"
+    mkdir -p "$CONTENTS/Library/LaunchDaemons"
+    "$ROOT/.build/release/pulse" daemon plist --app-service > "$CONTENTS/Library/LaunchDaemons/$PULSE_APP_SERVICE_PLIST"
+    plutil -lint "$CONTENTS/Library/LaunchDaemons/$PULSE_APP_SERVICE_PLIST" >/dev/null
+fi
 # SwiftPM resource bundles, if any target gains resources.
 find "$ROOT/App/.build/release" -maxdepth 1 -name "*.bundle" -exec cp -R {} "$CONTENTS/Resources/" \;
 sed -e "s/__VERSION__/$SHORT_VERSION/" -e "s/__BUILD__/$BUILD/" "$ROOT/App/Resources/Info.plist" > "$CONTENTS/Info.plist"
@@ -59,10 +101,18 @@ done
 iconutil -c icns "$ICONSET" -o "$CONTENTS/Resources/AppIcon.icns"
 rm -rf "$(dirname "$ICONSET")"
 
-echo "==> Signing (ad hoc)"
-codesign --force --sign - --options runtime "$CONTENTS/Helpers/pulsed"
-codesign --force --sign - --options runtime "$CONTENTS/Helpers/pulse"
-codesign --force --sign - --options runtime "$APP"
+echo "==> Signing ($SIGN_MODE${SIGN_SHA1:+, $SIGN_SHA1})"
+codesign --force "${SIGN_ARGS[@]}" --identifier "$PULSE_DAEMON_SIGNING_ID" --options runtime "$CONTENTS/Helpers/pulsed"
+codesign --force "${SIGN_ARGS[@]}" --identifier "$PULSE_CLI_SIGNING_ID" --options runtime "$CONTENTS/Helpers/pulse"
+# Not --deep: the launcher keeps its own signature, and its bytes.
+codesign --force "${SIGN_ARGS[@]}" --options runtime "$APP"
 codesign --verify --strict "$APP"
+if [[ "$SIGN_MODE" != adhoc ]]; then
+    [[ "$(sha256_of "$CONTENTS/MacOS/$PULSE_LAUNCHER_NAME")" == "$(cat "$LAUNCHER_DIR/$PULSE_LAUNCHER_NAME.sha256")" ]] \
+        || { echo "error: signing changed the launcher's bytes" >&2; exit 1; }
+    # The launcher's dry run: it checks the bundled pulsed exactly as it will as root.
+    "$CONTENTS/MacOS/$PULSE_LAUNCHER_NAME" >/dev/null || { echo "error: the launcher refuses this build's pulsed" >&2; exit 1; }
+    echo "    the launcher accepts this pulsed (sha256 $(cat "$LAUNCHER_DIR/$PULSE_LAUNCHER_NAME.sha256"))"
+fi
 
-echo "Built $APP ($VERSION, build $BUILD)"
+echo "Built $APP ($VERSION, build $BUILD, $SIGN_MODE)"

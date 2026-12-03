@@ -786,7 +786,8 @@ struct Daemon: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "daemon",
         abstract: "Install, remove, and inspect \(ProductIdentity.daemonName).",
-        subcommands: [DaemonInstall.self, DaemonUninstall.self, DaemonRestart.self, DaemonStatus.self, DaemonPing.self, DaemonLogs.self]
+        subcommands: [DaemonInstall.self, DaemonUninstall.self, DaemonRestart.self, DaemonStatus.self, DaemonPing.self, DaemonLogs.self,
+                      DaemonPlist.self]
     )
 }
 
@@ -809,7 +810,8 @@ struct DaemonRestart: ParsableCommand {
         guard geteuid() == 0 else {
             throw ValidationError("daemon restart must be run as root. Try: sudo \(ProductIdentity.cliName) daemon restart")
         }
-        try runProcess("/bin/launchctl", ["kickstart", "-k", "system/\(SMCtlProtocolInfo.machServiceName)"])
+        let kind = DaemonInstallations.detect().active ?? .classic
+        try runProcess("/bin/launchctl", ["kickstart", "-k", "system/\(kind.machServiceName)"])
         print("\(ProductIdentity.daemonName) restarted.")
     }
 }
@@ -827,6 +829,7 @@ struct DaemonStatus: ParsableCommand {
             return
         }
         print(ProductIdentity.daemonName)
+        print("  installed by: \(Self.installedBy(status.service, installs: DaemonInstallations.detect()))")
         print("  config: \(status.configPath)")
         print("  period: \(format(status.periodSeconds))s")
         print("  last evaluation: \(status.lastEvaluation.map { CLIFormatters.iso8601.string(from: $0) } ?? "-")")
@@ -835,6 +838,37 @@ struct DaemonStatus: ParsableCommand {
 
     private func format(_ value: Double) -> String {
         String(format: "%.0f", value)
+    }
+
+    /// The running daemon's install (daemons before 1.3 report none: classic),
+    /// plus a warning when the other one is present too.
+    static func installedBy(_ service: DaemonServiceDTO?, installs: DaemonInstallations) -> String {
+        let kind = service?.kind ?? .classic
+        var text = kind.title
+        if kind == .app, let bundle = service?.appBundlePath { text += ", from \(bundle)" }
+        if installs.conflicting {
+            text += kind == .app
+                ? "; a '\(DaemonServiceKind.classic.title)' install is also present and is removed when the service restarts"
+                : "; Pulse.app's service is also loaded"
+        }
+        return text
+    }
+}
+
+/// Prints the launchd property list of either install, for the app's build
+/// (`Contents/Library/LaunchDaemons`) and for checks. Hidden: not for users.
+struct DaemonPlist: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "plist",
+        abstract: "Print the LaunchDaemon property list.",
+        shouldDisplay: false
+    )
+
+    @Flag(name: .long, help: "The property list Pulse.app registers with SMAppService.")
+    var appService = false
+
+    func run() throws {
+        print(try appService ? DaemonInstall.appServicePlist() : DaemonInstall.plist(), terminator: "")
     }
 }
 
@@ -869,6 +903,9 @@ struct DaemonInstall: ParsableCommand {
         guard geteuid() == 0 else {
             throw ValidationError("daemon install must be run as root. Try: sudo \(ProductIdentity.cliName) daemon install")
         }
+        if let refusal = Self.refusal(DaemonInstallations.detect()) {
+            throw ValidationError(refusal)
+        }
 
         let source = try Self.currentSmctldPath()
         try Self.validateHelperDirectory(URL(fileURLWithPath: "/"))
@@ -881,6 +918,16 @@ struct DaemonInstall: ParsableCommand {
         try reloadLaunchDaemon(label: SMCtlProtocolInfo.machServiceName, plistPath: Self.plistPath)
         print("Installed \(ProductIdentity.daemonName) at \(Self.installedHelperPath)")
         printFanControlConflictWarning()
+    }
+
+    /// Pulse.app's service drives the fans already: a classic install next to it
+    /// would fight it, and the app's service would remove it at its next start.
+    static func refusal(_ installs: DaemonInstallations) -> String? {
+        guard installs.appServiceLoaded else { return nil }
+        return """
+        Pulse.app already runs the fan control service (approved in System Settings › Login Items).
+        Manage it in Pulse › Settings › Service. To use the command line only, uninstall it there first.
+        """
     }
 
     static let plistPath = ProductIdentity.launchDaemonPlistPath
@@ -970,6 +1017,27 @@ struct DaemonInstall: ParsableCommand {
         let data = try PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0)
         return String(decoding: data, as: UTF8.self)
     }
+
+    /// The property list Pulse.app registers with `SMAppService.daemon`, in
+    /// `Contents/Library/LaunchDaemons`. launchd runs the stable launcher
+    /// (`BundleProgram`), which checks and runs the app's `pulsed`. Keep it the
+    /// same from one release to the next, like the launcher.
+    static func appServicePlist() throws -> String {
+        let label = DaemonServiceKind.app.machServiceName
+        let values: [String: Any] = [
+            "Label": label,
+            "BundleProgram": "Contents/MacOS/\(ProductIdentity.launcherName)",
+            "ProgramArguments": [ProductIdentity.launcherName, ProductIdentity.appServiceArgument],
+            "MachServices": [label: true],
+            "AssociatedBundleIdentifiers": [ProductIdentity.appBundleIdentifier],
+            "KeepAlive": true,
+            "RunAtLoad": true,
+            // As for the classic install (see `plist()`).
+            "ThrottleInterval": DaemonInstall.throttleInterval
+        ]
+        let data = try PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0)
+        return String(decoding: data, as: UTF8.self)
+    }
 }
 
 struct DaemonUninstall: ParsableCommand {
@@ -980,12 +1048,23 @@ struct DaemonUninstall: ParsableCommand {
             throw ValidationError("daemon uninstall must be run as root. Try: sudo \(ProductIdentity.cliName) daemon uninstall")
         }
 
+        let installs = DaemonInstallations.detect()
+        if installs.appServiceLoaded && !installs.classicInstalled {
+            print("""
+            The service is managed by Pulse.app: uninstall it in Pulse › Settings › Service.
+            There is no '\(ProductIdentity.cliName) daemon install' service to remove.
+            """)
+            return
+        }
         // The connection must be resumed for the restore calls to be delivered; if the
         // daemon is already gone they fail fast via the error handler and are ignored.
-        let client = DaemonClient()
-        _ = try? client.setFanAuto(index: nil)
-        _ = try? client.setChargingEnabled(true)
-        _ = try? client.setAdapterEnabled(true)
+        // Not when the app's service is loaded: the client would talk to it instead.
+        if !installs.appServiceLoaded {
+            let client = DaemonClient()
+            _ = try? client.setFanAuto(index: nil)
+            _ = try? client.setChargingEnabled(true)
+            _ = try? client.setAdapterEnabled(true)
+        }
         // Current identifier plus the pre-0.1.2 legacy one (dev.smctl.*).
         for plistPath in [DaemonInstall.plistPath] + ProductIdentity.legacyLaunchDaemonPlistPaths {
             _ = try? runProcess("/bin/launchctl", ["bootout", "system", plistPath])
