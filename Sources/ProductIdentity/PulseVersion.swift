@@ -5,5 +5,5 @@ extension ProductIdentity {
     /// older than a release, so a local build neither offers nor triggers an update.
     /// A release overwrites this line with `scripts/set-version.sh <x.y.z>` before
     /// building; the version is never committed.
-    public static let version = "0.0.0-dev"
+    public static let version = "1.3.0"
 }

@@ -147,7 +147,7 @@ t_migrate() {
     local classic_version; classic_version="$("$CLASSIC_HELPER" --version 2>/dev/null || echo "?")"
     local config_before; config_before="$(shasum /etc/pulse/config.toml 2>/dev/null | cut -d' ' -f1)"
     install_app "$VERSION_A"
-    ask "In the Pulse popover: “Move fan control into Pulse” › Continue…, read the window, click Continue."
+    ask "Pulse opens Settings › Service with the explanation in a sheet (or: popover › “Move fan control into Pulse”). Read it, click Continue."
     ask "Check the notification (“App Background Activity”), then turn Pulse on in System Settings › Login Items (Touch ID or password)."
     local start; start="$(now)"
     local moved=no
@@ -173,7 +173,7 @@ t_fresh() {
         info "service unloaded: $stopped; fans with macOS: $back ($WAITED s)"
         [[ $stopped == yes ]] || { record "$id" "$title" fail "the service was not removed"; return; }
     fi
-    ask "Click the Pulse icon › Install…: read the window, then click Cancel. Nothing must happen."
+    ask "Click the Pulse icon › Install…: Settings opens at Service with the explanation in a sheet. Read it, then click Cancel. Nothing must happen."
     pause
     local cancelled=yes; app_service_loaded && cancelled=no
     ask "Now Install… again and Continue. Approve in System Settings › Login Items."
