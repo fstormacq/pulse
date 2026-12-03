@@ -19,6 +19,13 @@ extension DaemonClient {
         }
     }
 
+    /// Hands the fans back and removes what root owns ("Uninstall completely").
+    public func removePulse() throws -> RemovalDTO {
+        try call { proxy, reply in
+            proxy.removePulse(withReply: reply)
+        }
+    }
+
     public func getTelemetry() throws -> TelemetryDTO {
         try call { proxy, reply in
             proxy.getTelemetry(withReply: reply)

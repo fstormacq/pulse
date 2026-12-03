@@ -184,6 +184,17 @@ public final class SampleService: PulseService, @unchecked Sendable {
     public func installCommandLineTool() throws -> CommandLineToolDTO {
         CommandLineToolDTO(linkPath: "/usr/local/bin/pulse", target: "/Applications/Pulse.app/Contents/Helpers/pulse")
     }
+
+    /// `removePulse` calls received.
+    public private(set) var removals = 0
+
+    public func removePulse() throws -> RemovalDTO {
+        try lock.withLock {
+            guard service != nil else { throw CocoaError(.featureUnsupported) }
+            removals += 1
+            return RemovalDTO(removed: ["/etc/pulse", "/usr/local/bin/pulse"])
+        }
+    }
 }
 
 extension PulseStore {

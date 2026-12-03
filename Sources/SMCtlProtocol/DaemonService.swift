@@ -56,3 +56,14 @@ public struct CommandLineToolDTO: Codable, Equatable, Sendable {
         self.target = target
     }
 }
+
+/// `removePulse`: what the service removed before going away, and what it could not.
+public struct RemovalDTO: Codable, Equatable, Sendable {
+    public var removed: [String]
+    public var failed: [String]
+
+    public init(removed: [String] = [], failed: [String] = []) {
+        self.removed = removed
+        self.failed = failed
+    }
+}

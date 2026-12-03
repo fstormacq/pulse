@@ -125,7 +125,66 @@ struct CommandLineToolLink {
     }
 }
 
+/// What "Uninstall Pulse completely" removes as root. Paths are fixed by
+/// ProductIdentity: a client never chooses what gets deleted. The `pulse` link
+/// goes only when it points at a CLI inside an app bundle, never a Homebrew
+/// formula or a file someone put there.
+struct PulseRemoval {
+    var configDirectory = (ProductIdentity.configPath as NSString).deletingLastPathComponent
+    var cliLinkPath = ProductIdentity.cliLinkPath
+    var stagingDirectory = ProductIdentity.launcherStagingDirectory
+    var classicFiles = [ProductIdentity.launchDaemonPlistPath, ProductIdentity.installedHelperPath]
+        + ProductIdentity.legacyLaunchDaemonPlistPaths
+    var removeItem: (String) throws -> Void = { try FileManager.default.removeItem(atPath: $0) }
+
+    func run(kind: DaemonServiceKind) -> RemovalDTO {
+        var result = RemovalDTO()
+        func remove(_ path: String) {
+            var info = stat()
+            guard lstat(path, &info) == 0 else { return }
+            do {
+                try removeItem(path)
+                result.removed.append(path)
+            } catch {
+                result.failed.append("\(path): \(error.localizedDescription)")
+            }
+        }
+        remove(configDirectory)
+        if let target = try? FileManager.default.destinationOfSymbolicLink(atPath: cliLinkPath),
+           target.hasSuffix(".app/Contents/Helpers/\(ProductIdentity.cliName)") {
+            remove(cliLinkPath)
+        }
+        // Pulse.app's service runs from this copy: deleting it leaves the running
+        // process alone, and `unregister()` (the app, next) stops it.
+        remove(stagingDirectory)
+        if kind == .classic { classicFiles.forEach(remove) }
+        return result
+    }
+}
+
 extension SmctlDaemon {
+    /// "Uninstall Pulse completely", the root part: the fans go back to macOS,
+    /// then the files root owns. Pulse.app unregisters its service afterwards
+    /// (no password); a classic service stops itself, its job and files gone.
+    func removePulse() throws -> RemovalDTO {
+        restoreHardwareDefaultsBestEffort()
+        let result = PulseRemoval().run(kind: service.kind)
+        logger.notice("Removed Pulse: \(result.removed.joined(separator: ", "), privacy: .public)")
+        if !result.failed.isEmpty {
+            logger.error("Could not remove: \(result.failed.joined(separator: ", "), privacy: .public)")
+        }
+        if service.kind == .classic {
+            // After the reply: booting our own job out sends us SIGTERM.
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+                process.arguments = ["bootout", "system/\(DaemonServiceKind.classic.machServiceName)"]
+                try? process.run()
+            }
+        }
+        return result
+    }
+
     /// Hands the fans back and exits; launchd (`KeepAlive`) starts the launcher
     /// again, which runs the app's current `pulsed`. App installs only: a
     /// classic install would only restart its own old copy.
@@ -154,6 +213,15 @@ extension XPCService {
     @objc func restartService(withReply reply: @escaping (Data?, String?) -> Void) {
         doWrite(reply) {
             try daemon.restartService()
+        }
+    }
+
+    @objc func removePulse(withReply reply: @escaping (Data?, String?) -> Void) {
+        do {
+            try authorizeWrite()
+            send(try daemon.removePulse(), reply)
+        } catch {
+            reply(nil, String(describing: error))
         }
     }
 

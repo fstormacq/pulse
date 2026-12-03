@@ -161,6 +161,29 @@ struct ServiceSetupTests {
         #expect(setup.error?.contains("did not restart") == true)
     }
 
+    @Test func uninstallingCompletelyGoesThroughTheServiceThenMacOS() async {
+        let service = SampleService()
+        let registrar = FixedRegistrar(.enabled)
+        let setup = ServiceSetup(registrar: registrar, service: service)
+        setup.observe(daemon: .connected(version: "1.3.0"), service: DaemonServiceDTO(kind: .app))
+        let leftovers = await setup.removeEverythingButTheApp()
+        #expect(leftovers.isEmpty)
+        #expect(service.removals == 1, "root removes the config, the link and its files")
+        #expect(registrar.log.contains("unregister"), "then macOS forgets the service, without a password")
+        #expect(registrar.status() == .notRegistered)
+    }
+
+    @Test func uninstallingWithoutAnAnsweringServiceListsTheCommandsLeft() async {
+        let registrar = FixedRegistrar(.notRegistered)
+        let setup = ServiceSetup(registrar: registrar, service: SampleService(failing: true))
+        setup.observe(daemon: unavailable, service: nil)
+        let leftovers = await setup.removeEverythingButTheApp()
+        #expect(leftovers.contains { $0.contains("rm -rf /etc/pulse") })
+        #expect(!registrar.log.contains("unregister"), "nothing registered: nothing to ask macOS")
+        #expect(ServiceSetup.manualRemovalCommands(classicInstalled: true).first == "sudo launchctl bootout system/com.stormacq.pulse.daemon")
+        #expect(!ServiceSetup.manualRemovalCommands(classicInstalled: false).contains { $0.contains("launchctl") })
+    }
+
     @Test func theStoreFeedsTheSetup() async {
         let registrar = FixedRegistrar(.requiresApproval)
         let store = PulseStore(service: SampleService(failing: true), fallback: nil, serviceSetup: ServiceSetup(registrar: registrar))

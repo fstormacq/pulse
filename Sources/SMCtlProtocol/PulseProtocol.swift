@@ -23,6 +23,11 @@ public protocol PulseDaemonXPCProtocol: SMCtlDaemonXPCProtocol {
     /// Links /usr/local/bin/pulse to the CLI inside the app bundle the service
     /// runs from (`CommandLineToolDTO`). App installs only, like `restartService`.
     func installCommandLineTool(withReply reply: @escaping (Data?, String?) -> Void)
+    /// "Uninstall Pulse completely": hands the fans back to macOS and removes
+    /// everything root owns (`RemovalDTO`): the config, the `pulse` link to an
+    /// app's CLI, the launcher's copy of `pulsed`, and a classic install with its
+    /// job. Only call it when `TelemetryDTO.service` is present (1.3 and later).
+    func removePulse(withReply reply: @escaping (Data?, String?) -> Void)
 }
 
 /// What the app asks of the daemon about its fan lease.

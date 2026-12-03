@@ -176,3 +176,69 @@ final class AppServiceTests: XCTestCase {
                              "not an app bundle")
     }
 }
+
+/// "Uninstall Pulse completely", the root part, on a temporary tree.
+final class PulseRemovalTests: XCTestCase {
+    private var root: URL!
+
+    override func setUpWithError() throws {
+        root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("removal-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    private func path(_ name: String) -> String { root.appendingPathComponent(name).path }
+
+    private func removal() throws -> PulseRemoval {
+        try FileManager.default.createDirectory(atPath: path("etc-pulse"), withIntermediateDirectories: true)
+        try Data("[fan]\n".utf8).write(to: URL(fileURLWithPath: path("etc-pulse/config.toml")))
+        try FileManager.default.createDirectory(atPath: path("staging"), withIntermediateDirectories: true)
+        try Data().write(to: URL(fileURLWithPath: path("plist")))
+        try Data().write(to: URL(fileURLWithPath: path("helper")))
+        return PulseRemoval(configDirectory: path("etc-pulse"), cliLinkPath: path("bin-pulse"),
+                            stagingDirectory: path("staging"), classicFiles: [path("plist"), path("helper")])
+    }
+
+    func testTheAppServiceRemovesConfigLinkAndStagingButNoClassicFiles() throws {
+        let removal = try removal()
+        try FileManager.default.createSymbolicLink(atPath: path("bin-pulse"), withDestinationPath: "/Applications/Pulse.app/Contents/Helpers/pulse")
+        let result = removal.run(kind: .app)
+        XCTAssertEqual(Set(result.removed), [path("etc-pulse"), path("bin-pulse"), path("staging")])
+        XCTAssertTrue(result.failed.isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path("plist")), "a classic install is not this service's to remove")
+    }
+
+    func testAClassicServiceAlsoRemovesItsJobFiles() throws {
+        let result = try removal().run(kind: .classic)
+        XCTAssertTrue(result.removed.contains(path("plist")))
+        XCTAssertTrue(result.removed.contains(path("helper")))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path("etc-pulse")))
+    }
+
+    func testALinkToAnythingButAnAppsCLIIsKept() throws {
+        let removal = try removal()
+        try FileManager.default.createSymbolicLink(atPath: path("bin-pulse"), withDestinationPath: "/opt/homebrew/Cellar/pulse-cli/1.2.0/bin/pulse")
+        _ = removal.run(kind: .app)
+        XCTAssertNotNil(try? FileManager.default.destinationOfSymbolicLink(atPath: path("bin-pulse")))
+        // A real file in place of the link is never deleted either.
+        try FileManager.default.removeItem(atPath: path("bin-pulse"))
+        try Data("mine".utf8).write(to: URL(fileURLWithPath: path("bin-pulse")))
+        _ = removal.run(kind: .app)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path("bin-pulse")))
+    }
+
+    func testMissingFilesAreNotFailuresAndFailuresAreReported() throws {
+        var removal = try removal()
+        removal.removeItem = { path in
+            if path.hasSuffix("staging") { throw CocoaError(.fileWriteNoPermission) }
+            try FileManager.default.removeItem(atPath: path)
+        }
+        let result = removal.run(kind: .app)
+        XCTAssertEqual(result.failed.count, 1)
+        XCTAssertTrue(result.failed[0].hasPrefix(path("staging")))
+        XCTAssertFalse(result.removed.contains(path("bin-pulse")), "no link: nothing to report")
+    }
+}

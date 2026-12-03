@@ -258,6 +258,9 @@ struct ServiceSettings: View {
     let store: PulseStore
     @State private var cliLink = ServiceInstaller.installedCLILink
     @State private var confirmingUninstall = false
+    @State private var confirmingRemoval = false
+    /// Terminal commands for what the service could not remove (nil: none to show).
+    @State private var leftovers: [String]?
     @AppStorage(SettingsKey.keepCurvesRunning) private var keepCurvesRunning = false
 
     private var setup: ServiceSetup { store.serviceSetup }
@@ -350,11 +353,41 @@ struct ServiceSettings: View {
                     }
                 }
             }
+            Section {
+                LabeledContent {
+                    Button("Uninstall Pulse Completely…", role: .destructive) { confirmingRemoval = true }
+                        .disabled(setup.working)
+                } label: {
+                    Text("Remove Pulse")
+                    Text("The service, your curves and settings, the \(ProductIdentity.cliName) command, and the app.")
+                }
+            }
             if let error = setup.error {
                 Text(error).font(.caption).foregroundStyle(.red)
             }
         }
         .formStyle(.grouped)
+        .alert("Uninstall Pulse completely?", isPresented: $confirmingRemoval) {
+            Button("Uninstall", role: .destructive) {
+                Task {
+                    let left = await setup.removeEverythingButTheApp()
+                    if left.isEmpty { AppRemoval.removeAppAndQuit() } else { leftovers = left }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(removalMessage)
+        }
+        .alert("Almost done", isPresented: Binding(get: { leftovers != nil }, set: { if !$0 { leftovers = nil } })) {
+            Button("Copy Commands and Finish") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString((leftovers ?? []).joined(separator: "\n"), forType: .string)
+                AppRemoval.removeAppAndQuit()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The fan service could not remove everything by itself. Run these commands in Terminal to finish:\n\n" + (leftovers ?? []).joined(separator: "\n"))
+        }
         .confirmationDialog("Uninstall the fan control service?", isPresented: $confirmingUninstall) {
             Button("Uninstall", role: .destructive) {
                 Task { await setup.uninstall() }
@@ -362,6 +395,22 @@ struct ServiceSettings: View {
         } message: {
             Text("macOS takes the fans back. Your curves and settings are kept, and you can install the service again at any time.")
         }
+    }
+
+    /// What "Uninstall Pulse completely" removes, said before it happens.
+    private var removalMessage: String {
+        var text = """
+        macOS takes the fans back, then Pulse removes:
+        • the fan control service
+        • your curves and settings (/etc/pulse)
+        • the \(ProductIdentity.cliName) command in \(ProductIdentity.cliLinkPath)
+        • its preferences and Open at Login
+        • the app, moved to the Trash
+        """
+        if store.updates.channel == .cask {
+            text += "\n\nThen run brew uninstall --cask \(ProductIdentity.homebrewCaskFullName) so Homebrew forgets it."
+        }
+        return text
     }
 
     private var isRunningAppService: Bool {

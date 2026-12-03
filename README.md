@@ -51,6 +51,18 @@ No Homebrew? Download `Pulse-<version>.zip` from the [latest release](https://gi
 
 To have Pulse start with your Mac, turn on **Open Pulse at login** in Settings › General.
 
+### What macOS will show you
+
+Pulse needs administrator approval once, because only root can set fan speeds. Here is every window you will see, so none of them comes as a surprise:
+
+1. **A Pulse window** explains what is installed and what comes next. Nothing happens until you click **Continue**.
+2. **A notification, "App Background Activity"**: *"Pulse" can run in the background for all users*. Click it, or let Pulse open System Settings for you.
+3. **System Settings › General › Login Items**: turn **Pulse** on, then confirm with Touch ID or your password. The window says *Login Items is trying to modify your system settings*: that's macOS asking you, not Pulse.
+
+That's all. Updates replace the service without asking again. The service is a small program inside Pulse.app; it reads the sensors, sets the fan speeds and nothing else, and it stops when you move Pulse to the Trash. Its code is in this repository.
+
+Downloaded the zip rather than using Homebrew? The very first launch shows macOS's usual warning for apps that Apple hasn't notarized (see above): Pulse is signed by its developer, not through Apple's paid program.
+
 ### Command line only
 
 For a Mac you reach over SSH, or if you prefer Terminal (macOS 14 or later):
@@ -189,9 +201,9 @@ The fan service updates itself: the next time Pulse starts, it restarts its serv
 
 ## Uninstall
 
-Remove the service first, then the app: **Settings › Service › Uninstall…** (no password: the service hands the fans back to macOS), then drag Pulse to the Trash or run `brew uninstall --cask fstormacq/tap/pulse`. Moving Pulse to the Trash also stops its service.
+**Settings › Service › Uninstall Pulse Completely…** removes everything at once, without a password: macOS takes the fans back, then Pulse deletes its service, your curves and settings (`/etc/pulse`), the `pulse` command, its preferences, and moves itself to the Trash. Installed with Homebrew? Run `brew uninstall --cask fstormacq/tap/pulse` afterwards so Homebrew forgets it.
 
-`brew uninstall --zap --cask fstormacq/tap/pulse` also deletes `/etc/pulse` and Pulse's preferences.
+To keep your curves for later, use **Settings › Service › Uninstall…** instead: it only removes the service. Moving Pulse to the Trash also stops its service, and `brew uninstall --zap --cask fstormacq/tap/pulse` removes the rest.
 
 Command line only:
 

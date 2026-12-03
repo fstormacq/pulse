@@ -18,6 +18,28 @@ public enum ServiceRegistration: String, Equatable, Sendable {
 
 /// Registers Pulse's service with macOS. A protocol so tests and snapshots can
 /// play every state without touching the system.
+/// The last step of "Uninstall Pulse completely", after the service removed
+/// what root owns: Pulse stops opening at login, forgets its preferences, moves
+/// itself to the Trash and quits. A build that is not an app bundle (`swift run`)
+/// is never moved anywhere.
+@MainActor
+public enum AppRemoval {
+    public static func removeAppAndQuit() {
+        try? SMAppService.mainApp.unregister()
+        if let identifier = Bundle.main.bundleIdentifier {
+            UserDefaults.standard.removePersistentDomain(forName: identifier)
+        }
+        let bundle = Bundle.main.bundleURL
+        guard bundle.pathExtension == "app" else {
+            NSApplication.shared.terminate(nil)
+            return
+        }
+        NSWorkspace.shared.recycle([bundle]) { _, _ in
+            Task { @MainActor in NSApplication.shared.terminate(nil) }
+        }
+    }
+}
+
 public protocol ServiceRegistrar: Sendable {
     func status() -> ServiceRegistration
     /// Asks macOS to run the service. The first time, macOS shows a notification

@@ -211,6 +211,56 @@ public final class ServiceSetup {
         await onChange?()
     }
 
+    // MARK: Uninstall completely
+
+    /// Removes Pulse from this Mac, except the app itself (`finishRemoval`).
+    /// The service, as root, hands the fans back and deletes the config, the
+    /// `pulse` link and its files; macOS then forgets the service (no password).
+    /// Returns the Terminal commands for what could not be removed, for example
+    /// with a service older than 1.3 or one that does not answer.
+    public func removeEverythingButTheApp() async -> [String] {
+        working = true
+        error = nil
+        var leftovers: [String] = []
+        var rootPartDone = false
+        if let pulseService, status.isRunning {
+            do {
+                let result = try await Task.detached { try pulseService.removePulse() }.value
+                rootPartDone = true
+                leftovers += result.failed.map { "sudo rm -rf '\($0.components(separatedBy: ": ").first ?? $0)'" }
+            } catch {
+                rootPartDone = false
+            }
+        }
+        if !rootPartDone {
+            leftovers += Self.manualRemovalCommands(
+                classicInstalled: FileManager.default.fileExists(atPath: ProductIdentity.launchDaemonPlistPath))
+        }
+        let registrar = self.registrar
+        if [.enabled, .requiresApproval].contains(registrar.status()) {
+            try? await Task.detached { try await registrar.unregister() }.value
+            registration = registrar.status()
+        }
+        working = false
+        return leftovers
+    }
+
+    /// What a person runs in Terminal when the service could not clean up itself.
+    static func manualRemovalCommands(classicInstalled: Bool) -> [String] {
+        let label = DaemonServiceKind.classic.machServiceName
+        let config = (ProductIdentity.configPath as NSString).deletingLastPathComponent
+        var commands = [
+            "sudo launchctl bootout system/\(label)",
+            "sudo rm -f \(ProductIdentity.launchDaemonPlistPath) \(ProductIdentity.installedHelperPath)",
+        ]
+        if !classicInstalled { commands.removeAll() }
+        commands += [
+            "sudo rm -rf \(config) \(ProductIdentity.launcherStagingDirectory)",
+            "sudo rm -f \(ProductIdentity.cliLinkPath)",
+        ]
+        return commands
+    }
+
     /// Restarts the app's service, so it runs this copy's `pulsed`.
     public func restart() async {
         guard let pulseService else { return }
