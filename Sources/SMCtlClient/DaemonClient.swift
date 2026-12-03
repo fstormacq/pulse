@@ -104,8 +104,9 @@ public final class DaemonClient {
         }
     }
 
-    public func setFanProfile(_ name: String) throws {
-        let data = try SMCtlProtocolCoding.encode(SetFanProfileRequestDTO(name: name))
+    /// `temporary`: a stress test's profile under test (see `SetFanProfileRequestDTO`).
+    public func setFanProfile(_ name: String, temporary: Bool = false) throws {
+        let data = try SMCtlProtocolCoding.encode(SetFanProfileRequestDTO(name: name, temporary: temporary ? true : nil))
         let _: EmptyResponseDTO = try call { proxy, reply in
             proxy.setFanProfile(data, withReply: reply)
         }
@@ -134,10 +135,11 @@ public final class DaemonClient {
             } else {
                 box.error = String(describing: error)
             }
+            box.connectionFailed = true
             semaphore.signal()
         } as? PulseDaemonXPCProtocol
         guard let proxy else {
-            throw SMCtlClientError("Could not create XPC proxy.")
+            throw SMCtlClientError("Could not create XPC proxy.", isConnectionFailure: true)
         }
         body(proxy) { data, error in
             box.data = data
@@ -146,11 +148,12 @@ public final class DaemonClient {
         }
         // Bounded wait: never hang the CLI on a wedged daemon or undelivered message.
         if semaphore.wait(timeout: .now() + 15) == .timedOut {
-            throw SMCtlClientError("Timed out waiting for \(ProductIdentity.daemonName) (15s). Check '\(ProductIdentity.cliName) daemon status'.")
+            throw SMCtlClientError("Timed out waiting for \(ProductIdentity.daemonName) (15s). Check '\(ProductIdentity.cliName) daemon status'.",
+                                   isConnectionFailure: true)
         }
 
         if let error = box.error {
-            throw SMCtlClientError(error)
+            throw SMCtlClientError(error, isConnectionFailure: box.connectionFailed)
         }
         guard let data = box.data else {
             throw SMCtlClientError("Daemon returned no data.")
@@ -213,4 +216,5 @@ public final class DaemonClient {
 private final class XPCResultBox: @unchecked Sendable {
     var data: Data?
     var error: String?
+    var connectionFailed = false
 }

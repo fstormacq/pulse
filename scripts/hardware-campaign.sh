@@ -18,7 +18,9 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # CLI unless `pulse` is on the PATH.
 APP="$(ps -o comm= -p "$(pgrep -x Pulse | head -1)" 2>/dev/null | sed -n 's|\(.*\.app\)/Contents/MacOS/Pulse$|\1|p')"
 [[ -n "$APP" ]] || APP="$ROOT/dist/Pulse.app"
-PULSE="$(command -v pulse || echo "$APP/Contents/Helpers/pulse")"
+# Always the app's own CLI: a `pulse` on the PATH (Homebrew) may be another
+# version and would reinstall its own service in test 11.
+PULSE="$APP/Contents/Helpers/pulse"
 MODEL="$(sysctl -n hw.model)"
 CHIP="$(sysctl -n machdep.cpu.brand_string)"
 MACOS="$(sw_vers -productVersion)"
@@ -216,19 +218,24 @@ t_interval() {
 }
 
 t_app_quit() {
+    # The app holds the service's fan lease: quitting hands the fans back to
+    # macOS and pauses the profile, reopening resumes it. (With "Keep curves
+    # running when Pulse is closed" on, the curve stays active instead.)
     needs_fans 5 || return
     "$PULSE" fan profile "$CURVE" >/dev/null 2>&1
     osascript -e 'quit app "Pulse"' >/dev/null 2>&1
     wait_for 10 sh -c '! pgrep -x Pulse >/dev/null'
     sleep 10
-    local p; p="$(profile)"
-    local curve; curve="$(status 'len(d["curve"])')"
+    local modes; modes="$(fan_modes)"
+    local paused; paused="$(status 'd.get("pausedProfile")')"
     open "$APP" --args -menuBarHeartbeat off
     local back=no; wait_for 10 app_running && back=yes
-    if [[ "$p" == "$CURVE" && "$curve" -gt 0 && "$back" == yes ]]; then
-        record 5 "${TITLES[4]}" pass "app fermée 10 s : profil $p conservé, courbe active ($curve ventilateur·s) ; app relancée"
+    local resumed=no; wait_for 15 is_profile "$CURVE" && resumed=yes
+    local curve; curve="$(status 'len(d["curve"])')"
+    if [[ "$modes" != *manual* && "$paused" == "$CURVE" && "$back" == yes && "$resumed" == yes && "$curve" -gt 0 ]]; then
+        record 5 "${TITLES[4]}" pass "app fermée 10 s : ventilateurs $modes, profil $paused en pause ; app relancée, courbe reprise ($curve ventilateur·s)"
     else
-        record 5 "${TITLES[4]}" fail "profil $p, courbes $curve, app relancée : $back"
+        record 5 "${TITLES[4]}" fail "ventilateurs $modes, pause $paused, app relancée : $back, courbe reprise : $resumed ($curve)"
     fi
 }
 
@@ -240,7 +247,9 @@ t_kill9() {
     sudo kill -9 "$before" || { record 6 "${TITLES[5]}" skip "sudo refusé"; return; }
     local start=$SECONDS
     if wait_for 30 sh -c "p=\$(pgrep -f com.stormacq.pulse.daemon | head -1); [ -n \"\$p\" ] && [ \"\$p\" != $before ]"; then
-        sleep 3
+        # The new service waits for the app's lease, which the app takes
+        # again at its next poll.
+        wait_for 15 is_profile "$CURVE"
         local p; p="$(profile)"
         [[ "$p" == "$CURVE" && "$(latched)" == False ]] \
             && record 6 "${TITLES[5]}" pass "relancé par launchd en $((SECONDS - start)) s ; profil $p conservé ; ventilateurs $(fan_modes)" \

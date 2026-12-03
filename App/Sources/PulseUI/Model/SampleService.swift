@@ -20,6 +20,14 @@ public final class SampleService: PulseService, @unchecked Sendable {
     public var onBattery: Bool?
     /// Latest release reported by the daemon's update check.
     public var latestVersion: String?
+    /// The daemon knows the fan lease (false: an older daemon).
+    public var leaseSupported = true
+    /// `setFanLease` fails, as for an account that is not an administrator.
+    public var leaseFails = false
+    /// Every `setFanLease` received, in order.
+    public private(set) var leaseActions: [FanLeaseAction] = []
+    private var leaseHeld = false
+    private var followsApp = false
 
     public static let macMiniFans = [FanSpeedRange(minimumRPM: 1000, maximumRPM: 4900)]
     /// MacBook Pro M1 Pro (14"/16"): two fans with different maxima.
@@ -54,6 +62,9 @@ public final class SampleService: PulseService, @unchecked Sendable {
                 .map { TemperatureDTO(key: $0, group: "Tp", celsius: $1) }
                 + [("Tg0C", 41.0), ("Tg0D", 44.2), ("Tg0H", 43.9), ("Tg0P", 43.6)].map { TemperatureDTO(key: $0, group: "Tg", celsius: $1 + wave * 2) }
                 + [("Ts00", 36.3), ("Ts01", 36.3), ("Ts0M", 39.5)].map { TemperatureDTO(key: $0, group: "Ts", celsius: $1) }
+            // Without a lease holder, a daemon that follows the app pauses the curve.
+            let paused = followsApp && !leaseHeld && self.profile != "auto"
+            let profile = paused ? "auto" : self.profile
             let manual = profile != "auto"
             let fraction = manual ? 0.1 + wave * 0.05 : 0
             return TelemetryDTO(
@@ -76,7 +87,11 @@ public final class SampleService: PulseService, @unchecked Sendable {
                 samplingInterval: samplingInterval,
                 batterySamplingInterval: batterySamplingInterval,
                 onBattery: onBattery,
-                latestVersion: latestVersion
+                latestVersion: latestVersion,
+                fanLease: leaseSupported
+                    ? FanLeaseDTO(held: leaseHeld, followsApp: followsApp, holders: leaseHeld ? 1 : 0,
+                                  pausedProfile: paused ? self.profile : nil)
+                    : nil
             )
         }
     }
@@ -123,6 +138,26 @@ public final class SampleService: PulseService, @unchecked Sendable {
             userCurves.removeAll { $0.name == name }
             if profile == name { profile = "auto" }
         }
+    }
+
+    public func setFanLease(_ action: FanLeaseAction) throws {
+        try lock.withLock {
+            guard leaseSupported else { throw CocoaError(.featureUnsupported) }
+            if leaseFails { throw SMCtlClientError("Write requests require root or an admin user.") }
+            leaseActions.append(action)
+            switch action {
+            case .hold: leaseHeld = true; followsApp = true
+            case .release: leaseHeld = false
+            case .keepRunning: leaseHeld = false; followsApp = false
+            case .followApp: followsApp = true
+            }
+        }
+    }
+
+    /// The connection ends as for a quit, a crash or a daemon restart: the
+    /// lease is gone, `follow_app` stays.
+    public func dropConnection() {
+        lock.withLock { leaseHeld = false }
     }
 
     public func conflicts() -> [FanControlConflict] {

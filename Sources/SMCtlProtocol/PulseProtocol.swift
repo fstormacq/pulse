@@ -12,6 +12,53 @@ public protocol PulseDaemonXPCProtocol: SMCtlDaemonXPCProtocol {
     func deleteFanCurve(_ requestData: Data, withReply reply: @escaping (Data?, String?) -> Void)
     /// `[fan] interval`, 1 to 5 seconds between sensor reads.
     func setSamplingInterval(_ requestData: Data, withReply reply: @escaping (Data?, String?) -> Void)
+    /// Takes, releases or gives up the app's fan lease (`FanLeaseRequestDTO`).
+    /// Only call it when `TelemetryDTO.fanLease` is present: an older daemon
+    /// does not know the method and would drop the message.
+    func setFanLease(_ requestData: Data, withReply reply: @escaping (Data?, String?) -> Void)
+}
+
+/// What the app asks of the daemon about its fan lease.
+public enum FanLeaseAction: String, Codable, Equatable, Sendable {
+    /// "Hand the fans back to macOS if I disconnect": curves run only while a
+    /// holder is connected (`[fan] follow_app = true`).
+    case hold
+    /// Drops this connection's lease (the app quits); the fans go back to
+    /// macOS if it was the last holder.
+    case release
+    /// Drops the lease and lets curves run without the app (`follow_app = false`).
+    case keepRunning
+    /// `follow_app = true` without taking a lease (`pulse fan follow-app on`):
+    /// curves pause at once if no app holds one.
+    case followApp
+}
+
+public struct FanLeaseRequestDTO: Codable, Equatable, Sendable {
+    public var action: FanLeaseAction
+
+    public init(action: FanLeaseAction) {
+        self.action = action
+    }
+}
+
+/// The fan lease as seen by one connection.
+public struct FanLeaseDTO: Codable, Equatable, Sendable {
+    /// This connection holds a lease.
+    public var held: Bool
+    /// `[fan] follow_app`: curves run only while the app holds a lease.
+    public var followsApp: Bool
+    /// Connections holding a lease (one per running app).
+    public var holders: Int
+    /// The saved profile while it is paused because no app holds a lease
+    /// (macOS runs the fans meanwhile); nil when nothing is paused.
+    public var pausedProfile: String?
+
+    public init(held: Bool, followsApp: Bool, holders: Int, pausedProfile: String? = nil) {
+        self.held = held
+        self.followsApp = followsApp
+        self.holders = holders
+        self.pausedProfile = pausedProfile
+    }
 }
 
 public struct TemperatureDTO: Codable, Equatable, Sendable {
@@ -127,6 +174,9 @@ public struct TelemetryDTO: Codable, Equatable, Sendable {
     /// Latest release seen by the daemon's daily check; nil before the first
     /// check, when it is disabled, or from daemons that predate it.
     public var latestVersion: String?
+    /// The fan lease for the connection that asked; nil from daemons that
+    /// predate it, which must then never receive `setFanLease`.
+    public var fanLease: FanLeaseDTO?
 
     /// The interval in effect right now.
     public var currentSamplingInterval: Int? {
@@ -146,7 +196,8 @@ public struct TelemetryDTO: Codable, Equatable, Sendable {
         samplingInterval: Int? = nil,
         batterySamplingInterval: Int? = nil,
         onBattery: Bool? = nil,
-        latestVersion: String? = nil
+        latestVersion: String? = nil,
+        fanLease: FanLeaseDTO? = nil
     ) {
         self.timestamp = timestamp
         self.daemonVersion = daemonVersion
@@ -161,6 +212,7 @@ public struct TelemetryDTO: Codable, Equatable, Sendable {
         self.batterySamplingInterval = batterySamplingInterval
         self.onBattery = onBattery
         self.latestVersion = latestVersion
+        self.fanLease = fanLease
     }
 }
 

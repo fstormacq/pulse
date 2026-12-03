@@ -103,7 +103,8 @@ public final class StressTestModel {
         samples = []
         activePlan = plan
         state = .running(.load)
-        let runner = StressRunner(telemetry: { try service.telemetry() }, activate: { try service.activate(profile: $0) })
+        let runner = StressRunner(telemetry: { try service.telemetry() }, activate: { try service.activate(profile: $0) },
+                                  activateUnderTest: { try service.activateForStressTest(profile: $0) })
         self.runner = runner
         store?.stressTestDidStart(self)
         let profile = self.profile

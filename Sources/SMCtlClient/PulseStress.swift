@@ -344,13 +344,19 @@ public final class StressRunner: @unchecked Sendable {
 
     private let telemetry: @Sendable () throws -> TelemetryDTO
     private let activate: @Sendable (String) throws -> Void
+    private let activateUnderTest: @Sendable (String) throws -> Void
     private let makeLoad: @Sendable (StressLoadKind) -> any StressLoad
     private let cancelled = OSAllocatedUnfairLock(initialState: false)
 
+    /// `activateUnderTest` switches to a profile under test, marked temporary
+    /// so the daemon puts the original back if this process dies mid-run;
+    /// `activate` by default.
     public init(telemetry: @escaping @Sendable () throws -> TelemetryDTO, activate: @escaping @Sendable (String) throws -> Void,
+                activateUnderTest: (@Sendable (String) throws -> Void)? = nil,
                 load: @escaping @Sendable (StressLoadKind) -> any StressLoad = { StressHeatLoad(kind: $0) }) {
         self.telemetry = telemetry
         self.activate = activate
+        self.activateUnderTest = activateUnderTest ?? activate
         self.makeLoad = load
     }
 
@@ -372,7 +378,7 @@ public final class StressRunner: @unchecked Sendable {
         var results: [StressResult] = []
         var takenOver = false
         for (index, profile) in profiles.enumerated() where !isCancelled && !takenOver {
-            try activate(profile)
+            try activateUnderTest(profile)
             if let baseline { settle(profile: profile, target: baseline + StressPlan.settleMarginCelsius, plan: plan, onEvent: onEvent) }
             guard wait(seconds: plan.holdSeconds) else { break }
             onEvent(.started(profile: profile, index: index, count: profiles.count))
