@@ -16,6 +16,7 @@
 #   4  cli       the CLI sees the app's service and does not compete with it
 #   5  tamper    the launcher refuses a pulsed that is not signed with the certificate
 #   6  handback  scripts/handback-check.sh with the app's service
+#   7  moved     Pulse.app moved after its service was approved: restart, then recovery
 #
 # The app under test replaces $TARGET (default /Applications/Pulse.app; set
 # PULSE_TEST_APP to use another path). The builds are signed with the
@@ -43,7 +44,7 @@ RESULTS_DIR="$ROOT/docs/campaign"
 RESULTS="${RESULTS:-$RESULTS_DIR/install-$MODEL-$(date +%Y-%m-%d).md}"
 PULSE="$TARGET/Contents/Helpers/pulse"
 
-SCENARIOS=(migrate fresh update cli tamper handback)
+SCENARIOS=(migrate fresh update cli tamper handback moved)
 TITLES=(
     "Move a classic 1.2.0 install into Pulse"
     "Uninstall, then a fresh install with approval"
@@ -51,6 +52,7 @@ TITLES=(
     "The CLI sees the app's service"
     "The launcher refuses a tampered pulsed"
     "Fans handed back (handback-check.sh)"
+    "Pulse.app moved after the approval"
 )
 
 bold() { printf '\033[1m%s\033[0m\n' "$*"; }
@@ -156,7 +158,8 @@ t_migrate() {
     local took="$WAITED"
     local gone=no
     poll 30 classic_gone && gone=yes
-    local config=no; [[ -f /etc/pulse/config.toml ]] && config=yes
+    # Kept when there was one; a 1.2.0 that never saved a curve has none.
+    local config=no; [[ -f /etc/pulse/config.toml || -z "$config_before" ]] && config=yes
     local notes="classic $classic_version → app service $(daemon_version) in ${took} s (clicks included); classic job and files removed: $gone; /etc/pulse/config.toml kept: $config (sha1 before $config_before, after $(shasum /etc/pulse/config.toml 2>/dev/null | cut -d' ' -f1)); staged copy: $([[ -n "$(service_pid)" ]] && echo running || echo absent)"
     [[ $moved == yes && $gone == yes && $config == yes ]] && record "$id" "$title" ok "$notes" || record "$id" "$title" fail "$notes"
     info "Note the windows macOS showed: the notification text, the Login Items entry (name, icon), the Touch ID prompt."
@@ -245,6 +248,43 @@ t_handback() {
     "$ROOT/scripts/handback-check.sh"
     local status=$?
     record "$id" "$title" "$([[ $status == 0 ]] && echo ok || echo fail)" "see the handback report in docs/campaign (exit $status)"
+}
+
+t_moved() {
+    local id=7 title="${TITLES[6]}"
+    app_service_running || { record "$id" "$title" skip "the app's service does not run"; return; }
+    local moved="$HOME/Applications/Pulse.app" pulse_at_target="$PULSE"
+    [[ ! -e "$moved" ]] || { record "$id" "$title" skip "$moved already exists"; return; }
+    info "Quitting Pulse and moving it to $moved, like a person tidying their apps…"
+    quit_app
+    mkdir -p "$HOME/Applications"
+    mv "$TARGET" "$moved" || { record "$id" "$title" fail "could not move $TARGET"; return; }
+    PULSE="$moved/Contents/Helpers/pulse"
+    open "$moved"; poll 20 app_running
+    local survived=no; poll 10 app_service_running && survived=yes
+    ask "In Pulse › Settings › Service, click Restart."
+    pause
+    local restarted=no; poll 30 app_service_running && restarted=yes
+    local exit_moved; exit_moved="$(last_exit)"
+    local recovered=n/a
+    if [[ $restarted == no ]]; then
+        ask "Settings › Service should say what is wrong and offer a fix. Note what it shows, then try it."
+        pause
+        recovered=no; poll 60 app_service_running && recovered=yes
+    fi
+    info "Putting Pulse back in $TARGET…"
+    quit_app
+    mv "$moved" "$TARGET" || { record "$id" "$title" fail "could not move $moved back to $TARGET"; return; }
+    PULSE="$pulse_at_target"
+    open "$TARGET"; poll 20 app_running
+    local back=no; poll 60 app_service_running && back=yes
+    if [[ $back == no ]]; then
+        ask "Pulse is back in $TARGET but its service does not run: try Settings › Service (Restart or Approve Again…)."
+        pause
+        poll 60 app_service_running && back="after a click"
+    fi
+    local notes="service kept running after the move: $survived; Restart from the moved app: $restarted (launchd last exit: ${exit_moved:-none}); fixed from the moved app: $recovered; running again from $TARGET: $back"
+    [[ $survived == yes && ( $restarted == yes || $recovered == yes ) && $back == yes ]] && record "$id" "$title" ok "$notes" || record "$id" "$title" fail "$notes"
 }
 
 # MARK: Main
