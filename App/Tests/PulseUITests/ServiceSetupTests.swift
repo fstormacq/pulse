@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import ServiceManagement
 import SMCtlClient
@@ -258,5 +259,35 @@ struct QuitFromATaskTests {
             }
         }
         #expect(offenders.isEmpty, "terminate from a task: \(offenders)")
+    }
+}
+
+/// The explanation opens as a sheet on the Settings window, like the stress
+/// test on the Curves pane, and in a window of its own when it cannot.
+@MainActor
+struct ExplainerPresentationTests {
+    private func hostWindow() -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        return window
+    }
+
+    @Test func itIsASheetOnTheSettingsWindow() {
+        let host = hostWindow()
+        let controller = ServiceExplainerWindowController(setup: .preview(.notRegistered)) { host }
+        controller.show(.install)
+        #expect(host.attachedSheet != nil)
+        controller.show(.migrate)
+        #expect(host.sheets.count == 1, "showing it again reuses the sheet")
+        if let sheet = host.attachedSheet { host.endSheet(sheet) }
+    }
+
+    @Test func itHasItsOwnWindowWithoutAHost() {
+        let controller = ServiceExplainerWindowController(setup: .preview(.notRegistered)) { nil }
+        let before = Set(NSApplication.shared.windows.map(ObjectIdentifier.init))
+        controller.show(.install)
+        let opened = NSApplication.shared.windows.filter { !before.contains(ObjectIdentifier($0)) && $0.isVisible }
+        #expect(opened.count == 1)
+        opened.forEach { $0.close() }
     }
 }

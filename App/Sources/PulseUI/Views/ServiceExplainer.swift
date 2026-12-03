@@ -107,15 +107,22 @@ private struct ExplainerRow<Content: View>: View {
     }
 }
 
-/// The explanation's window: small, centred, in front, like macOS's own
-/// permission dialogs. Built when shown and released when closed.
+/// The explanation, as a sheet on the Settings window opened at Service, like
+/// the stress test on the Curves pane. A small window of its own when no window
+/// can take it (another sheet is open there). Built when shown, released when
+/// closed.
 @MainActor
 public final class ServiceExplainerWindowController: NSObject, NSWindowDelegate {
     private let setup: ServiceSetup
+    /// The window the sheet attaches to, brought to the front; nil for none.
+    private let host: @MainActor () -> NSWindow?
     private var window: NSWindow?
+    /// The window `window` is a sheet on, when it is one.
+    private weak var sheetParent: NSWindow?
 
-    public init(setup: ServiceSetup) {
+    public init(setup: ServiceSetup, host: @escaping @MainActor () -> NSWindow? = { nil }) {
         self.setup = setup
+        self.host = host
     }
 
     public func show(_ explainer: ServiceExplainer) {
@@ -128,27 +135,47 @@ public final class ServiceExplainerWindowController: NSObject, NSWindowDelegate 
             },
             onCancel: { [weak self] in self?.close() }
         )
-        let window = self.window ?? NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        if let window {
+            // Already showing: only the text changes.
+            window.contentViewController = NSHostingController(rootView: view)
+            NSApp.activate()
+            (sheetParent ?? window).makeKeyAndOrderFront(nil)
+            return
+        }
+        let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.contentViewController = NSHostingController(rootView: view)
-        window.title = ""
-        window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
-        window.delegate = self
-        if self.window == nil { window.center() }
         self.window = window
         NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
+        if let parent = host(), parent.attachedSheet == nil {
+            sheetParent = parent
+            parent.beginSheet(window) { [weak self] _ in self?.released(window) }
+        } else {
+            window.title = ""
+            window.titlebarAppearsTransparent = true
+            window.delegate = self
+            window.center()
+            window.makeKeyAndOrderFront(nil)
+        }
     }
 
     private func close() {
-        window?.close()
+        guard let window else { return }
+        if let sheetParent { sheetParent.endSheet(window) } else { window.close() }
     }
 
     public func windowWillClose(_ notification: Notification) {
         guard let closing = notification.object as? NSWindow, closing === window else { return }
+        released(closing)
+    }
+
+    private func released(_ closing: NSWindow) {
         DispatchQueue.main.async { [weak self] in
             closing.contentViewController = nil
-            if self?.window === closing { self?.window = nil }
+            if self?.window === closing {
+                self?.window = nil
+                self?.sheetParent = nil
+            }
         }
     }
 }

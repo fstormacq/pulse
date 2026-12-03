@@ -27,7 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let settings = SettingsWindowController(store: store, automation: automation)
         self.settings = settings
         statusItem = StatusItemController(store: store) { settings.show($0) }
-        let explainer = ServiceExplainerWindowController(setup: store.serviceSetup)
+        let explainer = ServiceExplainerWindowController(setup: store.serviceSetup) { settings.windowForSheet(at: .pane(.service)) }
         self.explainer = explainer
         store.serviceSetup.presentExplainer = { explainer.show($0) }
         safetyNotifier = SafetyNotifier(store: store)
