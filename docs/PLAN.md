@@ -870,3 +870,29 @@ macOS n'offre donc **aucun signal fiable**, et sa propre heuristique ne reconna�
    - snapshots en clair et en sombre ;
    - campagne matériel : installation, mise à jour sans réapprobation, retour des ventilateurs à macOS (`handback-check.sh`), migration depuis la 1.2.0.
 8. **Ensuite** : H3 (*Uninstall Pulse completely…*, avec `unregister()` sans mot de passe et `/etc/pulse` retiré par le service lui-même), puis I3 (documentation).
+
+### 03/12/2026 : I1, I2, H3 et I3 dans la PR #29
+- **I1/I2 (agent)** :
+  - le lanceur stable et la signature par certificat (release dans la CI, développement en local) ;
+  - `SMAppService` avec un nouveau label `com.stormacq.pulse.service` ;
+  - la migration de l'ancien service au démarrage du nouveau ;
+  - le redémarrage après une mise à jour, par XPC (`restartService`) ;
+  - le lien `pulse` créé par le service ;
+  - la fenêtre d'explication en trois variantes ;
+  - plus aucun `osascript`.
+- **Corrigé ensuite** :
+  - le test du lanceur échouait en CI : `/bin/ls` est universel et l'octet corrompu tombait entre deux architectures. Le test travaille maintenant sur une copie réduite à une architecture ;
+  - la fenêtre de migration s'ouvre **une fois** d'elle-même pour une ancienne installation, puis l'avis du popover reste (ta décision).
+- **H3, *Uninstall Pulse Completely…*** :
+  - nouvelle méthode XPC `removePulse` : le service rend les ventilateurs, puis supprime `/etc/pulse`, le lien `pulse` (seulement s'il pointe vers une app), sa copie de `pulsed`, et une installation classique avec son job ;
+  - ensuite l'app désenregistre le service (sans mot de passe), coupe l'ouverture à la connexion, efface ses préférences, se met à la Corbeille et quitte ;
+  - si le service ne peut pas le faire, l'app copie les commandes Terminal restantes.
+- **I3** : README (« What macOS will show you », désinstallation) et aide (« The service and macOS »).
+- **Validation** :
+  - 344 tests dans le package principal et 148 dans l'app, tous passent ;
+  - PulseBench : phases fermées entre 0,43 et 0,79 % ;
+  - snapshots relus en clair et en sombre.
+- **Reste pour toi** :
+  - la mise en place unique du certificat de release ;
+  - `scripts/install-check.sh` sur le Mac mini ;
+  - un tour dans la version de test.
