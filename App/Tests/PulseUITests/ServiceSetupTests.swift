@@ -70,6 +70,36 @@ struct ServiceSetupTests {
         #expect(registrar.status() == .notRegistered)
     }
 
+    @Test func aClassicInstallIsOfferedTheMoveOnceByItself() throws {
+        let defaults = try #require(UserDefaults(suiteName: "pulse-tests-migration-\(UUID().uuidString)"))
+        let classic = DaemonState.connected(version: "1.2.0")
+        let setup = ServiceSetup(registrar: FixedRegistrar(.notRegistered), defaults: defaults)
+        var shown: [ServiceExplainer] = []
+        setup.presentExplainer = { shown.append($0) }
+        setup.observe(daemon: classic, service: nil)
+        setup.observe(daemon: classic, service: nil, now: Date().addingTimeInterval(60))
+        #expect(shown == [.migrate], "once, not at every poll")
+        // A later launch remembers it: the popover notice is enough.
+        let relaunched = ServiceSetup(registrar: FixedRegistrar(.notRegistered), defaults: defaults)
+        relaunched.presentExplainer = { shown.append($0) }
+        relaunched.observe(daemon: classic, service: nil)
+        #expect(shown == [.migrate])
+        #expect(relaunched.suggestedExplainer == .migrate)
+    }
+
+    @Test func nothingIsOfferedUnaskedForANewInstallOrWithoutDefaults() throws {
+        let defaults = try #require(UserDefaults(suiteName: "pulse-tests-migration-\(UUID().uuidString)"))
+        var shown: [ServiceExplainer] = []
+        let fresh = ServiceSetup(registrar: FixedRegistrar(.notRegistered), defaults: defaults)
+        fresh.presentExplainer = { shown.append($0) }
+        fresh.observe(daemon: unavailable, service: nil)
+        #expect(fresh.suggestedExplainer == .install)
+        let preview = ServiceSetup.preview(.notRegistered)
+        preview.presentExplainer = { shown.append($0) }
+        preview.observe(daemon: .connected(version: "1.2.0"), service: nil)
+        #expect(shown.isEmpty, "a first install waits for a click; previews never open windows")
+    }
+
     @Test func continueRegistersThenOpensLoginItems() async {
         let registrar = FixedRegistrar(.notRegistered)
         let setup = ServiceSetup(registrar: registrar)

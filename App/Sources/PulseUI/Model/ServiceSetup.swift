@@ -87,15 +87,20 @@ public final class ServiceSetup {
     @ObservationIgnored private var enabledSince: Date?
     @ObservationIgnored private var lastRegistrationCheck: Date?
     static let classicCheckInterval: TimeInterval = 10
+    /// Set once the move from a classic install was offered unasked.
+    static let migrationOfferedKey = "serviceMigrationOffered"
+    /// Where that is remembered; nil never offers unasked (previews, snapshots).
+    @ObservationIgnored private let defaults: UserDefaults?
 
-    public init(registrar: any ServiceRegistrar, service: (any PulseService)? = nil) {
+    public init(registrar: any ServiceRegistrar, service: (any PulseService)? = nil, defaults: UserDefaults? = nil) {
         self.registrar = registrar
         self.pulseService = service
+        self.defaults = defaults
     }
 
     /// The real one, on the store's service.
     public static func live(service: any PulseService) -> ServiceSetup {
-        ServiceSetup(registrar: AppServiceRegistrar(), service: service)
+        ServiceSetup(registrar: AppServiceRegistrar(), service: service, defaults: .standard)
     }
 
     /// Fixed states for previews, snapshots and tests.
@@ -127,6 +132,18 @@ public final class ServiceSetup {
         if next != status { status = next }
         let running = daemon.isConnected ? (service ?? DaemonServiceDTO(kind: .classic)) : nil
         if running != self.service { self.service = running }
+        offerMigrationOnce()
+    }
+
+    /// Pulse 1.2 and earlier installed the service with an administrator script,
+    /// and asked for the password unprompted after an update. An updated app shows
+    /// the move once by itself, so nobody stays on the old service without knowing;
+    /// afterwards the popover notice remains.
+    private func offerMigrationOnce() {
+        guard suggestedExplainer == .migrate, let defaults, !defaults.bool(forKey: Self.migrationOfferedKey),
+              let presentExplainer else { return }
+        defaults.set(true, forKey: Self.migrationOfferedKey)
+        presentExplainer(.migrate)
     }
 
     /// What the popover and Settings offer for the current status.

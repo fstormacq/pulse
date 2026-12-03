@@ -54,7 +54,21 @@ final class LauncherTests: XCTestCase {
     }
 
     func testACorruptedHelperIsRefused() throws {
-        let helper = try helperCopy()
+        // A thin copy: in a universal /bin/ls (CI runners) the middle byte can fall in
+        // the padding between slices, which no signature covers.
+        let helper = root.appendingPathComponent("pulsed-thin").path
+        var thinned = false
+        for arch in ["arm64e", "arm64", "x86_64"] where !thinned {
+            let lipo = Process()
+            lipo.executableURL = URL(fileURLWithPath: "/usr/bin/lipo")
+            lipo.arguments = ["/bin/ls", "-thin", arch, "-output", helper]
+            try lipo.run()
+            lipo.waitUntilExit()
+            thinned = lipo.terminationStatus == 0
+        }
+        if !thinned { try FileManager.default.copyItem(atPath: "/bin/ls", toPath: helper) }
+        XCTAssertNoThrow(try Launcher.prepare(plan(helper: helper, requirement: appleRequirement)), "the untouched thin copy is accepted")
+        try? FileManager.default.removeItem(atPath: root.appendingPathComponent("staging/pulsed").path)
         var data = try XCTUnwrap(FileManager.default.contents(atPath: helper))
         // A byte in the middle of the code: its page hash no longer matches.
         data[data.count / 3] ^= 0xFF
