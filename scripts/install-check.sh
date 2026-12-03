@@ -272,7 +272,7 @@ t_moved() {
         pause
         recovered=no; poll 60 app_service_running && recovered=yes
     fi
-    info "Putting Pulse back in $TARGET…"
+    info "Putting Pulse back in ${TARGET}…"
     quit_app
     mv "$moved" "$TARGET" || { record "$id" "$title" fail "could not move $moved back to $TARGET"; return; }
     PULSE="$pulse_at_target"
