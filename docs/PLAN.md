@@ -800,3 +800,35 @@ macOS n'offre donc **aucun signal fiable**, et sa propre heuristique ne reconna�
 - Une PR par changement vers `dev`, squash, titre Conventional Commits.
 - Les commandes `sudo` et les vérifications à l'œil (fenêtres système) passent par toi.
 - Ordre : H1, H2 et H4 en même temps que I0 ; puis I1 et I2 ; puis H3 (désinstallation complète) ; puis I3.
+
+### 03/12/2026 : étape H vérifiée sur le Mac mini (PR #27)
+- **`scripts/handback-check.sh`**, Mac mini M4, macOS 27.2.1, service de développement :
+
+  | Scénario | Ventilateurs rendus à macOS | Courbe de retour |
+  |---|---|---|
+  | quitter Pulse | 0,9 s | 1,8 s après la réouverture |
+  | `kill -9` de Pulse | 0,8 s | 1,7 s après la réouverture |
+  | `kill -9` du service, Pulse ouvert | – | 1,5 s |
+  | `kill -9` du service, Pulse fermé | 0,3 s | – |
+  | désinstallation | 0,5 s | – |
+
+  Le scénario « `kill -9` du service, Pulse fermé » donnait 7,4 s avant `ThrottleInterval = 2`.
+- **Campagne** (`hardware-campaign.sh 5 6 11`) : tout réussit.
+- **Premier essai faussé** : le script prenait le `pulse` 1.2.0 de Homebrew, premier dans le PATH. Il utilise maintenant le CLI de l'app testée et vérifie les versions.
+- **Ajouts** :
+  - `pulse fan follow-app on|off` ;
+  - le profil d'origine remis après un crash pendant un stress test (`restore_profile`).
+
+### 03/12/2026 : essai I0, méthode d'installation
+- **`osascript`** : ta capture est confirmée, et le texte `with prompt` n'apparaît nulle part. Abandonné.
+- **Authorization Services** : « Allow administrator access for "Pulse"? … Apple could not verify this app is free of malware ». La phrase reste.
+- **`SMAppService.daemon`** :
+  - Ce qui marche :
+    - notification « App Background Activity », puis Réglages Système › Ouverture avec le nom et l'icône de l'app ;
+    - Touch ID (« Login Items is trying to modify your system settings »), sans aucune mention de malware ;
+    - le service tourne en root ;
+    - mettre l'app à la Corbeille arrête le service ;
+    - désinstaller ne demande pas de mot de passe.
+  - Le problème : **toute mise à jour du binaire casse le service** (`spawn failed`, exit 78, « needs LWCR update »), alors que le statut affiche encore `enabled`. C'est vrai en ad hoc **comme avec un certificat auto-signé stable**. Désenregistrer puis réenregistrer redemande aussi l'approbation.
+- **Décision (toi)** : pas de compte Apple Developer.
+- **Suite proposée** : un lanceur minuscule, enregistré par SMAppService, dont le binaire ne change jamais entre deux versions. Il vérifie la signature de `pulsed` (certificat auto-signé épinglé) puis le lance. Une approbation par Touch ID, une seule fois. À valider par un essai (I0b).
