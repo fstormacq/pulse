@@ -265,6 +265,15 @@ info "App under test: $TARGET (replaced by the builds)"
 read -r -p "  Continue? (y/n) " answer
 [[ "$answer" == y* ]] || exit 0
 
+# Only the app under test: another Pulse (a development build, an older
+# version) would answer the clicks meant for it.
+others="$(ps -axo pid=,command= | awk -v t="$TARGET/Contents/MacOS/Pulse" '$2 ~ /\/Contents\/MacOS\/Pulse$/ && $2 != t {print "    " $0}')"
+if [[ -n "$others" ]]; then
+    echo "Quit these other copies of Pulse first:" >&2
+    echo "$others" >&2
+    exit 1
+fi
+
 trap '"$ROOT/scripts/set-version.sh" --dev >/dev/null' EXIT
 mkdir -p "$WORK"
 build "$VERSION_A" && build "$VERSION_B" || exit 1
