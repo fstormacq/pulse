@@ -23,11 +23,11 @@ struct TemporaryProfile: Equatable {
     var previous: String
 }
 
-private let leaseLogger = Logger(subsystem: ProductIdentity.logSubsystem, category: "lease")
+private let logger = Logger(subsystem: ProductIdentity.logSubsystem, category: "lease")
 
 extension PulseDaemon {
     /// The effective profile is the paused one: curves wait for a lease.
-    var curvesPausedForLeaseLocked: Bool {
+    private var curvesPausedForLeaseLocked: Bool {
         runtimeFanProfile == "auto" && config.fan.profile != "auto"
     }
 
@@ -41,7 +41,7 @@ extension PulseDaemon {
             case .release:
                 restoreReplacedProfileLocked(owner: owner)
                 guard fanLeaseHolders.remove(owner) != nil else { return }
-                leaseLogger.notice("Fan lease released (\(self.fanLeaseHolders.count, privacy: .public) left)")
+                logger.notice("Fan lease released (\(self.fanLeaseHolders.count, privacy: .public) left)")
                 pauseCurvesIfUnownedLocked()
             case .keepRunning:
                 fanLeaseHolders.remove(owner)
@@ -60,7 +60,7 @@ extension PulseDaemon {
         queue.async { [self] in
             restoreReplacedProfileLocked(owner: owner)
             guard fanLeaseHolders.remove(owner) != nil else { return }
-            leaseLogger.notice("Fan lease holder disconnected (\(self.fanLeaseHolders.count, privacy: .public) left)")
+            logger.notice("Fan lease holder disconnected (\(self.fanLeaseHolders.count, privacy: .public) left)")
             pauseCurvesIfUnownedLocked()
         }
     }
@@ -81,11 +81,11 @@ extension PulseDaemon {
     func pauseCurvesAtStartupLocked() {
         guard config.fan.follow_app, config.fan.profile != "auto", fanLeaseHolders.isEmpty else { return }
         runtimeFanProfile = "auto"
-        leaseLogger.notice("Profile \(self.config.fan.profile, privacy: .public) waits for the app to take the fan lease")
+        logger.notice("Profile \(self.config.fan.profile, privacy: .public) waits for the app to take the fan lease")
     }
 
     /// The last holder is gone: hand every fan back to macOS, keep the saved profile.
-    func pauseCurvesIfUnownedLocked() {
+    private func pauseCurvesIfUnownedLocked() {
         guard config.fan.follow_app, fanLeaseHolders.isEmpty else { return }
         let curveOrManual = currentFanProfileLocked() != "auto" || !manualFanTargets.isEmpty || ftstGate.hasManualFans
         guard curveOrManual else { return }
@@ -96,7 +96,7 @@ extension PulseDaemon {
             // Retried at every tick until it succeeds (evaluateFanSubsystemLocked).
             pendingFanRestores.formUnion(indices)
             lastError = String(describing: error)
-            leaseLogger.error("Handing the fans back failed: \(String(describing: error), privacy: .public)")
+            logger.error("Handing the fans back failed: \(String(describing: error), privacy: .public)")
         }
         manualFanTargets.removeAll()
         fanCurveEngines.removeAll()
@@ -105,7 +105,7 @@ extension PulseDaemon {
         handedOffFans.removeAll()
         stoppedFans.removeAll()
         runtimeFanProfile = "auto"
-        leaseLogger.notice("No app holds the fan lease: fans handed back to macOS, profile \(self.config.fan.profile, privacy: .public) paused")
+        logger.notice("No app holds the fan lease: fans handed back to macOS, profile \(self.config.fan.profile, privacy: .public) paused")
     }
 
     private func resumeCurvesLocked() {
@@ -113,7 +113,7 @@ extension PulseDaemon {
         runtimeFanProfile = nil
         fanCurveEngines.removeAll()
         if config.fan.profile != "auto" {
-            leaseLogger.notice("Fan lease taken: profile \(self.config.fan.profile, privacy: .public) resumes")
+            logger.notice("Fan lease taken: profile \(self.config.fan.profile, privacy: .public) resumes")
         }
         evaluateFanSubsystemLocked()
     }
@@ -138,10 +138,10 @@ extension PulseDaemon {
     /// The connection that switched to a stress test's profile went away
     /// before the run put the old one back (the app or the CLI crashed, was
     /// killed or quit): put it back now.
-    func restoreReplacedProfileLocked(owner: UUID) {
+    private func restoreReplacedProfileLocked(owner: UUID) {
         guard let temporaryProfile, temporaryProfile.owner == owner else { return }
         self.temporaryProfile = nil
-        leaseLogger.notice("The stress test's connection ended: profile \(temporaryProfile.previous, privacy: .public) restored")
+        logger.notice("The stress test's connection ended: profile \(temporaryProfile.previous, privacy: .public) restored")
         applyRestoredProfileLocked(temporaryProfile.previous)
     }
 
@@ -149,7 +149,7 @@ extension PulseDaemon {
     /// stopped (crash, upgrade, reboot) before the run restored the old one.
     func restoreReplacedProfileAtStartupLocked() {
         guard let previous = config.fan.restore_profile else { return }
-        leaseLogger.notice("A stress test never finished: profile \(previous, privacy: .public) restored")
+        logger.notice("A stress test never finished: profile \(previous, privacy: .public) restored")
         applyRestoredProfileLocked(previous, evaluate: false)
     }
 
@@ -170,7 +170,7 @@ extension PulseDaemon {
         config.fan.restore_profile = nil
         if configError == nil {
             do {
-                try Self.writeConfig(config, path: configPath)
+                try config.write(toPath: configPath)
             } catch {
                 lastError = String(describing: error)
             }
@@ -184,15 +184,6 @@ extension PulseDaemon {
         // Rewriting a file that failed to parse would replace it with defaults:
         // keep the choice in memory only until the user fixes it.
         guard configError == nil else { return }
-        try Self.writeConfig(config, path: configPath)
-    }
-}
-
-extension XPCService {
-    @objc func setFanLease(_ requestData: Data, withReply reply: @escaping (Data?, String?) -> Void) {
-        doWrite(reply) {
-            let request = try PulseXPCCoding.decode(FanLeaseRequestDTO.self, from: requestData)
-            try daemon.setFanLease(request.action, owner: owner)
-        }
+        try config.write(toPath: configPath)
     }
 }

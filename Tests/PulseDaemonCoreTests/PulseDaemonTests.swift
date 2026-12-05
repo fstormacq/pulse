@@ -130,7 +130,7 @@ final class PulseDaemonTests: XCTestCase {
         // Mac mini: no BUIC at all. The 10 s battery evaluation must not leave
         // an error behind (pulse doctor reported it as a fault).
         let daemon = makeDaemon(backend: RecordingBackend(), capabilities: .oneFan)
-        daemon.evaluateLocked()
+        daemon.evaluateBatteryLocked()
         XCTAssertNil(daemon.daemonStatus().lastError)
     }
 
@@ -263,13 +263,13 @@ final class PulseDaemonTests: XCTestCase {
         listener.resume()
         defer { listener.invalidate() }
         let connection = NSXPCConnection(listenerEndpoint: listener.endpoint)
-        connection.remoteObjectInterface = NSXPCInterface(with: DaemonXPCBaseProtocol.self)
+        connection.remoteObjectInterface = NSXPCInterface(with: PulseDaemonXPCProtocol.self)
         connection.resume()
         let started = expectation(description: "discharge started through XPC")
         let proxy = try XCTUnwrap(connection.remoteObjectProxyWithErrorHandler { error in
             XCTFail("XPC failed: \(error)")
             started.fulfill()
-        } as? DaemonXPCBaseProtocol)
+        } as? PulseDaemonXPCProtocol)
         let request = try PulseXPCCoding.encode(SetEnabledRequestDTO(enabled: false, dischargeTarget: 40))
         proxy.setAdapterEnabled(request) { _, error in
             XCTAssertNil(error)

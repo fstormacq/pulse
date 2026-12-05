@@ -1,10 +1,23 @@
 import Foundation
 import PolicyEngine
 
-/// Pulse additions to the daemon's XPC surface. Inherits every smctl method, so
-/// one interface serves the `pulse` CLI and the menu bar app.
+/// The daemon's whole XPC surface: one interface serves the `pulse` CLI and the
+/// menu bar app. NSXPC matches selectors, so an older daemon or client still
+/// interoperates as long as no selector or reply signature changes.
 @objc(PulseDaemonXPCProtocol)
-public protocol PulseDaemonXPCProtocol: DaemonXPCBaseProtocol {
+public protocol PulseDaemonXPCProtocol {
+    func daemonPing(withReply reply: @escaping (Data?, String?) -> Void)
+    func getBatteryStatus(withReply reply: @escaping (Data?, String?) -> Void)
+    func getFans(withReply reply: @escaping (Data?, String?) -> Void)
+    func getCapabilities(withReply reply: @escaping (Data?, String?) -> Void)
+    func getDaemonStatus(withReply reply: @escaping (Data?, String?) -> Void)
+    func setFanManual(_ requestData: Data, withReply reply: @escaping (Data?, String?) -> Void)
+    func setFanAuto(_ requestData: Data, withReply reply: @escaping (Data?, String?) -> Void)
+    func setFanProfile(_ requestData: Data, withReply reply: @escaping (Data?, String?) -> Void)
+    func setChargeLimit(_ requestData: Data, withReply reply: @escaping (Data?, String?) -> Void)
+    func setChargingEnabled(_ requestData: Data, withReply reply: @escaping (Data?, String?) -> Void)
+    func setAdapterEnabled(_ requestData: Data, withReply reply: @escaping (Data?, String?) -> Void)
+    func reloadConfig(withReply reply: @escaping (Data?, String?) -> Void)
     /// Cached snapshot from the daemon's last 1 Hz tick: no extra SMC I/O.
     func getTelemetry(withReply reply: @escaping (Data?, String?) -> Void)
     func listFanCurves(withReply reply: @escaping (Data?, String?) -> Void)

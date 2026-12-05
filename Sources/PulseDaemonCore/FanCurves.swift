@@ -9,90 +9,9 @@ import PulseProtocol
 // about config, timers and XPC: percent/shape curves in TOML, curve management,
 // telemetry, and the SMC write deadband.
 
-private let pulseLogger = Logger(subsystem: ProductIdentity.logSubsystem, category: "curves")
+private let logger = Logger(subsystem: ProductIdentity.logSubsystem, category: "curves")
 
 // MARK: - TOML mapping
-
-/// TOML form of a `FanCurveShape`:
-/// `shape = { type = "sigmoid", start = 70, end = 100, min = "0%", max = "100%", steepness = 8, steps = 4 }`.
-/// `min`/`max` are percentages of the fan range; bare numbers are read as percent,
-/// "max" as 100%.
-struct FanShapeConfig: Codable, Equatable, Sendable {
-    var type: String
-    var start: Double
-    var end: Double
-    var min: FanSpeedValue?
-    var max: FanSpeedValue?
-    var steepness: Double?
-    var steps: Int?
-
-    enum CodingKeys: String, CodingKey {
-        case type, start, end, min, max, steepness, steps
-    }
-
-    init(shape: FanCurveShape) {
-        type = shape.kind.rawValue
-        start = shape.startCelsius
-        end = shape.endCelsius
-        min = .percent(Self.percent(shape.minimumFraction))
-        max = .percent(Self.percent(shape.maximumFraction))
-        steepness = shape.kind == .linear || shape.kind == .steps ? nil : shape.steepness
-        steps = shape.kind == .steps ? shape.stepCount : nil
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        type = try container.decode(String.self, forKey: .type)
-        guard let start = try container.decodeLenientDoubleIfPresent(forKey: .start),
-              let end = try container.decodeLenientDoubleIfPresent(forKey: .end) else {
-            throw DecodingError.keyNotFound(CodingKeys.start, .init(codingPath: container.codingPath, debugDescription: "shape needs start and end temperatures"))
-        }
-        self.start = start
-        self.end = end
-        min = try container.decodeIfPresent(FanSpeedValue.self, forKey: .min)
-        max = try container.decodeIfPresent(FanSpeedValue.self, forKey: .max)
-        steepness = try container.decodeLenientDoubleIfPresent(forKey: .steepness)
-        steps = try container.decodeIfPresent(Int.self, forKey: .steps)
-    }
-
-    func shape() throws -> FanCurveShape {
-        guard let kind = FanCurveShapeKind(rawValue: type.lowercased()) else {
-            let known = FanCurveShapeKind.allCases.map(\.rawValue).joined(separator: ", ")
-            throw PolicyError.invalidFanCurve("unknown shape type '\(type)' (expected one of: \(known))")
-        }
-        return try FanCurveShape(
-            kind: kind,
-            startCelsius: start,
-            endCelsius: end,
-            minimumFraction: Self.fraction(min, default: 0),
-            maximumFraction: Self.fraction(max, default: 1),
-            steepness: steepness,
-            stepCount: steps ?? 4
-        )
-    }
-
-    /// Fraction → percent without binary noise (0.29 * 100 = 28.999999999999996).
-    private static func percent(_ fraction: Double) -> Double {
-        (fraction * 100 * 1e6).rounded() / 1e6
-    }
-
-    private static func fraction(_ value: FanSpeedValue?, default fallback: Double) -> Double {
-        switch value {
-        case nil: return fallback
-        case .percent(let percent), .rpm(let percent): return percent / 100
-        case .maximum: return 1
-        }
-    }
-
-    var tomlInlineTable: String {
-        var fields = ["type = \(PulseDaemon.tomlString(type))", "start = \(start)", "end = \(end)"]
-        if let min { fields.append("min = \(PulseDaemon.tomlString(min.configString))") }
-        if let max { fields.append("max = \(PulseDaemon.tomlString(max.configString))") }
-        if let steepness { fields.append("steepness = \(steepness)") }
-        if let steps { fields.append("steps = \(steps)") }
-        return "{ " + fields.joined(separator: ", ") + " }"
-    }
-}
 
 extension FanCurveConfig {
     init(spec: FanCurveSpec) {
@@ -159,61 +78,8 @@ extension FanCurveConfig {
 extension PulseDaemon {
     /// Skip SMC writes when the fan is already in manual mode with a target within
     /// this distance: max(50 RPM, 1% of the fan range).
-    static let fanWriteDeadbandRPM = 50.0
-    static let fanWriteDeadbandFraction = 0.01
-
-    /// A TOML basic string with quotes, backslashes and control characters escaped.
-    static func tomlString(_ value: String) -> String {
-        var escaped = ""
-        for scalar in value.unicodeScalars {
-            switch scalar {
-            case "\"": escaped += "\\\""
-            case "\\": escaped += "\\\\"
-            case "\n": escaped += "\\n"
-            case "\r": escaped += "\\r"
-            case "\t": escaped += "\\t"
-            default:
-                if scalar.value < 0x20 || scalar.value == 0x7F {
-                    escaped += String(format: "\\u%04X", scalar.value)
-                } else {
-                    escaped.unicodeScalars.append(scalar)
-                }
-            }
-        }
-        return "\"\(escaped)\""
-    }
-
-    static func formatCurveConfig(_ curve: FanCurveConfig) -> String {
-        var lines = [
-            "",
-            "[[fan.curves]]",
-            "name = \(tomlString(curve.name))",
-            "sensors = [\(curve.sensors.map(tomlString).joined(separator: ", "))]"
-        ]
-        if let label = curve.label { lines.append("label = \(tomlString(label))") }
-        if let shape = curve.shape {
-            lines.append("shape = \(shape.tomlInlineTable)")
-        } else {
-            lines.append("points = [\(curve.points.map(formatFanPoint).joined(separator: ", "))]")
-        }
-        lines.append("hysteresis = \(curve.hysteresis)")
-        if let rate = curve.slew_rate { lines.append("slew_rate = \(rateLiteral(rate))") }
-        if let rate = curve.fall_slew_rate { lines.append("fall_slew_rate = \(rateLiteral(rate))") }
-        if let smoothing = curve.smoothing { lines.append("smoothing = \(smoothing)") }
-        if let idle = curve.idle { lines.append("idle = \(tomlString(idle))") }
-        if let weights = curve.weights, !weights.isEmpty {
-            let pairs = weights.sorted { $0.key < $1.key }.map { "\(tomlString($0.key)) = \($0.value)" }.joined(separator: ", ")
-            lines.append("weights = { \(pairs) }")
-        }
-        return lines.joined(separator: "\n") + "\n"
-    }
-
-    private static func rateLiteral(_ rate: FanRateValue) -> String {
-        switch rate {
-        case .rpmPerSecond(let value): return String(value)
-        case .percentPerSecond: return tomlString(rate.configString)
-        }
-    }
+    private static let fanWriteDeadbandRPM = 50.0
+    private static let fanWriteDeadbandFraction = 0.01
 
     func fanRangeLocked(_ fan: FanCapability) -> FanSpeedRange {
         FanSpeedRange(
@@ -287,7 +153,7 @@ extension PulseDaemon {
             let stopped = stoppedFans.contains(index)
             guard FanCurveHandoff.allowsStopping(samples: samples, stopped: stopped) else {
                 // Too warm somewhere to keep the fan off: hold the minimum.
-                if stopped { pulseLogger.notice("Fan \(index, privacy: .public) restarted: a sensor is near its stop limit") }
+                if stopped { logger.notice("Fan \(index, privacy: .public) restarted: a sensor is near its stop limit") }
                 resetIdleLocked(index)
                 return .followCurve
             }
@@ -319,7 +185,7 @@ extension PulseDaemon {
     /// manual, so a handoff is never skipped by mistake; a fan with no mode key
     /// cannot be in manual mode (setAuto and unlock both need the key), so only
     /// the daemon's own bookkeeping counts there.
-    func fanIsManualLocked(_ fan: FanCapability) -> Bool {
+    private func fanIsManualLocked(_ fan: FanCapability) -> Bool {
         if ftstGate.manualFanIndices.contains(fan.index) || manualFanTargets[fan.index] != nil { return true }
         guard let modeKey = fan.modeKey else { return false }
         guard let mode = readUInt8Locked(modeKey) else { return true }
@@ -381,8 +247,8 @@ extension PulseDaemon {
             } else {
                 config.fan.curves.append(entry)
             }
-            try Self.writeConfig(config, path: configPath)
-            pulseLogger.notice("Saved fan curve \(spec.name, privacy: .public)")
+            try config.write(toPath: configPath)
+            logger.notice("Saved fan curve \(spec.name, privacy: .public)")
         }
         if activate {
             try setFanProfile(spec.name)
@@ -416,8 +282,8 @@ extension PulseDaemon {
                 config.fan.profile = "auto"
             }
             config.fan.curves.remove(at: index)
-            try Self.writeConfig(config, path: configPath)
-            pulseLogger.notice("Deleted fan curve \(name, privacy: .public)")
+            try config.write(toPath: configPath)
+            logger.notice("Deleted fan curve \(name, privacy: .public)")
         }
     }
 
@@ -471,32 +337,6 @@ extension PulseDaemon {
                 fanLease: fanLeaseLocked(owner: leaseOwner),
                 service: service
             )
-        }
-    }
-}
-
-// MARK: - XPC
-
-extension XPCService: PulseDaemonXPCProtocol {
-    func getTelemetry(withReply reply: @escaping (Data?, String?) -> Void) {
-        send(daemon.telemetry(leaseOwner: owner), reply)
-    }
-
-    func listFanCurves(withReply reply: @escaping (Data?, String?) -> Void) {
-        send(daemon.listFanCurves(), reply)
-    }
-
-    func upsertFanCurve(_ requestData: Data, withReply reply: @escaping (Data?, String?) -> Void) {
-        doWrite(reply) {
-            let request = try PulseXPCCoding.decode(UpsertFanCurveRequestDTO.self, from: requestData)
-            try daemon.upsertFanCurve(request.spec, activate: request.activate)
-        }
-    }
-
-    func deleteFanCurve(_ requestData: Data, withReply reply: @escaping (Data?, String?) -> Void) {
-        doWrite(reply) {
-            let request = try PulseXPCCoding.decode(DeleteFanCurveRequestDTO.self, from: requestData)
-            try daemon.deleteFanCurve(named: request.name)
         }
     }
 }

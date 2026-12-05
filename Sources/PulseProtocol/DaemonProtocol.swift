@@ -35,22 +35,6 @@ public enum PulseProtocolInfo {
     }
 }
 
-@objc(DaemonXPCBaseProtocol)
-public protocol DaemonXPCBaseProtocol {
-    func daemonPing(withReply reply: @escaping (Data?, String?) -> Void)
-    func getBatteryStatus(withReply reply: @escaping (Data?, String?) -> Void)
-    func getFans(withReply reply: @escaping (Data?, String?) -> Void)
-    func getCapabilities(withReply reply: @escaping (Data?, String?) -> Void)
-    func getDaemonStatus(withReply reply: @escaping (Data?, String?) -> Void)
-    func setFanManual(_ requestData: Data, withReply reply: @escaping (Data?, String?) -> Void)
-    func setFanAuto(_ requestData: Data, withReply reply: @escaping (Data?, String?) -> Void)
-    func setFanProfile(_ requestData: Data, withReply reply: @escaping (Data?, String?) -> Void)
-    func setChargeLimit(_ requestData: Data, withReply reply: @escaping (Data?, String?) -> Void)
-    func setChargingEnabled(_ requestData: Data, withReply reply: @escaping (Data?, String?) -> Void)
-    func setAdapterEnabled(_ requestData: Data, withReply reply: @escaping (Data?, String?) -> Void)
-    func reloadConfig(withReply reply: @escaping (Data?, String?) -> Void)
-}
-
 public enum PulseXPCCoding {
     public static func encode<T: Encodable>(_ value: T) throws -> Data {
         let encoder = JSONEncoder()

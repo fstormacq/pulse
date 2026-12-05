@@ -208,29 +208,3 @@ extension PulseDaemon {
         return result
     }
 }
-
-extension XPCService {
-    @objc func restartService(withReply reply: @escaping (Data?, String?) -> Void) {
-        doWrite(reply) {
-            try daemon.restartService()
-        }
-    }
-
-    @objc func removePulse(withReply reply: @escaping (Data?, String?) -> Void) {
-        do {
-            try authorizeWrite()
-            send(try daemon.removePulse(), reply)
-        } catch {
-            reply(nil, String(describing: error))
-        }
-    }
-
-    @objc func installCommandLineTool(withReply reply: @escaping (Data?, String?) -> Void) {
-        do {
-            try authorizeWrite()
-            send(try daemon.installCommandLineTool(), reply)
-        } catch {
-            reply(nil, String(describing: error))
-        }
-    }
-}
