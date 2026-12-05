@@ -896,3 +896,44 @@ macOS n'offre donc **aucun signal fiable**, et sa propre heuristique ne reconna�
   - la mise en place unique du certificat de release ;
   - `scripts/install-check.sh` sur le Mac mini ;
   - un tour dans la version de test.
+
+---
+
+## Refonte du cœur hérité de smctl et nouvelle CLI (Pulse 2.0)
+
+Décidé le 05/12/2026. Branche `feat/pulse-core`, une seule PR vers `dev`, titrée `feat(cli)!: …` : la CLI change sans alias, donc **Pulse 2.0.0**.
+
+### Décisions
+- **Garder** : la lecture du matériel (`SMCCore`), le moteur de courbes et le garde-fou (`PolicyEngine`), tout le contrôle de la batterie (limite, plage, charge ponctuelle, décharge, adaptateur, charge pendant la veille) rangé dans son propre sous-système du daemon, les mesures de puissance, de pression thermique et les estimations de batterie.
+- **Retirer** : Sentry, les alertes de smctl (règles, webhook, `exec` en root), le contrôle d'écran DDC, `pulse sensors` et `pulse debug` (la liste brute des clés passe dans `pulse doctor --keys`, en lecture seule : plus aucune écriture SMC libre depuis la CLI).
+- **Compatibilité** : sélecteurs XPC, champs des DTO, clés TOML, services Mach et chemins inchangés. Une config 1.x (avec `[sentry]` ou `[[alert]]`) se charge sans erreur ; ces sections disparaissent à la sauvegarde suivante.
+- **Lanceur** : non touché, donc aucune nouvelle approbation.
+
+### Nouvelle CLI
+```
+pulse                    vue d'ensemble (= status)
+pulse status [--watch]   températures, ventilateurs, puissance, batterie
+pulse profile [nom]      liste / active (auto, silent, balanced…)
+pulse curve list|show|set|delete
+pulse fan set <rpm|%> | auto
+pulse stress [courbe]
+pulse battery            état
+pulse battery limit <80|70-80|off>
+pulse battery charge|discharge <%>
+pulse battery adapter|charging on|off
+pulse config [clé] [valeur]   interval, follow-app…
+pulse service install|uninstall|restart|status|logs
+pulse doctor [--keys]
+```
+
+### Étapes
+1. Retirer Sentry. ✅ `010eab1`
+2. Retirer les alertes, puis le DDC. ✅ `daa6189`, `b4a9690`
+3. Renommer les modules et les types (`SMCtl*` → `Pulse*`, `SmctlDaemon` → `PulseDaemon`, cibles `pulse`/`pulsed`). ✅ `1e03c6c`
+4. Découper le daemon : config, ventilateurs, batterie, façade XPC.
+5. Nouvelle CLI (en parallèle de 4, fichiers distincts).
+6. Scripts, formule Homebrew, commandes affichées par l'app, README, aide, ARCHITECTURE.
+7. Validation : tests des deux packages, PulseBench, test réel contre le daemon installé (compatibilité XPC dans les deux sens).
+
+### Journal
+- **05/12, étapes 1 à 3** (étapes 2 et 3 par un agent, relues) : tests verts dans les deux packages (161 côté app) ; la CLI renommée parle encore au daemon installé (build précédent). Reste noté pour l'étape 4 : `lastWriteError` n'est plus lu depuis le retrait des alertes.
