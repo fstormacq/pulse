@@ -930,10 +930,17 @@ pulse doctor [--keys]
 1. Retirer Sentry. ✅ `010eab1`
 2. Retirer les alertes, puis le DDC. ✅ `daa6189`, `b4a9690`
 3. Renommer les modules et les types (`SMCtl*` → `Pulse*`, `SmctlDaemon` → `PulseDaemon`, cibles `pulse`/`pulsed`). ✅ `1e03c6c`
-4. Découper le daemon : config, ventilateurs, batterie, façade XPC.
-5. Nouvelle CLI (en parallèle de 4, fichiers distincts).
-6. Scripts, formule Homebrew, commandes affichées par l'app, README, aide, ARCHITECTURE.
-7. Validation : tests des deux packages, PulseBench, test réel contre le daemon installé (compatibilité XPC dans les deux sens).
+4. Découper le daemon : config, ventilateurs, batterie, façade XPC. ✅ `36d4583`
+5. Nouvelle CLI (en parallèle de 4, fichiers distincts). ✅ `87f31d8`, `f0b09c8`, `bdd6749`, `8f370c7`
+6. Scripts, formule Homebrew, commandes affichées par l'app, README, aide, ARCHITECTURE. ✅
+7. Validation : tests des deux packages, PulseBench, test réel contre le daemon installé (compatibilité XPC dans les deux sens). ✅
 
 ### Journal
 - **05/12, étapes 1 à 3** (étapes 2 et 3 par un agent, relues) : tests verts dans les deux packages (161 côté app) ; la CLI renommée parle encore au daemon installé (build précédent). Reste noté pour l'étape 4 : `lastWriteError` n'est plus lu depuis le retrait des alertes.
+- **05/12, étapes 4 à 7.** Le daemon (agent, relu ligne à ligne : même logique, mêmes catégories de journal) et la CLI (agent, puis corrigée) ont été faits en parallèle, chacun dans sa copie de travail, puis la documentation (agent, relue).
+  - **Bug hérité de smctl trouvé** : `#KEY`, le nombre de clés SMC, est big-endian sur tous les Mac. Lu en little-endian, 1 369 clés devenaient 1 493 499 904 et l'énumération ne finissait jamais (des processus bloqués dans le noyau). Corrigé (`bdd6749`) : `pulse doctor --keys` liste les 1 369 clés et leurs valeurs en 0,7 s.
+  - **Corrigé à la relecture de la CLI** : une seule ligne de puissance dans `status` (elle était doublée et contradictoire), colonnes de `profile` alignées, « This Mac has no battery. » sur un Mac de bureau, `service status` qui dit ce qui est installé quand le service ne tourne pas, les derniers anciens noms de commandes.
+  - **Ajouté** : `pulse service restart` relance le service de l'app sans sudo, par XPC comme l'app après une mise à jour (`8f370c7`).
+  - **Compatibilité vérifiée en vrai** : la nouvelle CLI a relancé l'ancien daemon par XPC, puis l'ancienne CLI et l'app déjà ouverte (ancienne version) ont fonctionné avec le nouveau daemon, courbe active.
+  - **Mesures** : 344 tests dans le cœur, 161 dans l'app ; PulseBench sous 1 % pour toutes les phases fermées ; `pulsed` à **0,17 %** de CPU et 17 Mo (avant : 0,22 % et 18 Mo, objectif 0,2 % atteint), binaire de 7,0 à **3,3 Mo** sans Sentry ; `status --watch` vérifié dans un pseudo-terminal (écran alterné, curseur rendu après Ctrl-C).
+  - **Pour toi** : un tour de `pulse` dans ton terminal, `pulse battery` sur le MacBook, et la note de version 2.0 (à écrire au moment de la release : commandes renommées, sans alias).
