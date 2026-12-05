@@ -12,14 +12,14 @@ public enum ProductIdentity {
     public static let reverseDNS = "com.stormacq.pulse"
     /// Bundle identifier of Pulse.app.
     public static let appBundleIdentifier = reverseDNS
-    /// XPC mach service name of the classic install (`sudo pulse daemon install`,
+    /// XPC mach service name of the classic install (`sudo pulse service install`,
     /// and Pulse.app up to 1.2); also its LaunchDaemon label and installed helper name.
     public static let machServiceName = "\(reverseDNS).daemon"
     /// Unified logging subsystem shared by the CLI and the daemon.
     public static let logSubsystem = reverseDNS
     /// Root-owned daemon configuration file.
     public static let configPath = "/etc/pulse/config.toml"
-    /// LaunchDaemon property list installed by `daemon install`.
+    /// LaunchDaemon property list installed by `service install`.
     public static let launchDaemonPlistPath = "/Library/LaunchDaemons/\(machServiceName).plist"
     /// Root-owned copy of the daemon executable that launchd runs.
     public static let installedHelperPath = "/Library/PrivilegedHelperTools/\(machServiceName)"
@@ -74,6 +74,6 @@ public enum ProductIdentity {
     /// cask also called "pulse", which a bare `brew … --cask pulse` would pick.
     public static let homebrewCaskFullName = "\(homebrewTap)/\(homebrewCask)"
     public static let homebrewFormulaFullName = "\(homebrewTap)/\(homebrewFormula)"
-    /// Prefix of environment variables read by the daemon and passed to alert commands.
+    /// Prefix of environment variables read by the daemon.
     public static let environmentPrefix = "PULSE"
 }

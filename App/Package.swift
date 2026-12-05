@@ -26,8 +26,8 @@ let package = Package(
                 .product(name: "ProductIdentity", package: "pulse"),
                 .product(name: "SMCCore", package: "pulse"),
                 .product(name: "PolicyEngine", package: "pulse"),
-                .product(name: "SMCtlProtocol", package: "pulse"),
-                .product(name: "SMCtlClient", package: "pulse")
+                .product(name: "PulseProtocol", package: "pulse"),
+                .product(name: "PulseClient", package: "pulse")
             ]
         ),
         .executableTarget(
@@ -50,7 +50,7 @@ let package = Package(
         // swift run PulseLiveCheck <path to pulse>
         .executableTarget(
             name: "PulseLiveCheck",
-            dependencies: ["PulseUI", .product(name: "PolicyEngine", package: "pulse"), .product(name: "SMCtlProtocol", package: "pulse")]
+            dependencies: ["PulseUI", .product(name: "PolicyEngine", package: "pulse"), .product(name: "PulseProtocol", package: "pulse")]
         ),
         .testTarget(
             name: "PulseUITests",

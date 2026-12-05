@@ -1,8 +1,8 @@
 import Foundation
 import PolicyEngine
 import SMCCore
-import SMCtlClient
-import SMCtlProtocol
+import PulseClient
+import PulseProtocol
 
 /// Everything the app needs from the system. Implementations block, so the store
 /// calls them off the main actor.
@@ -76,7 +76,7 @@ public final class DaemonPulseService: PulseService, @unchecked Sendable {
             do {
                 return try body(current)
             } catch {
-                if (error as? SMCtlClientError)?.isConnectionFailure == true { client = nil }
+                if (error as? PulseClientError)?.isConnectionFailure == true { client = nil }
                 throw error
             }
         }

@@ -1,7 +1,7 @@
 import Foundation
 import PolicyEngine
 import PulseUI
-import SMCtlProtocol
+import PulseProtocol
 
 // End-to-end check of the curve editor's path against the real daemon:
 //   swift run --package-path App PulseLiveCheck <path to the pulse CLI>
@@ -68,14 +68,14 @@ func main() async {
     } else {
         check(fan == nil, "curve state reported (fanless Macs have none)")
     }
-    let shown = run(["fan", "curve", "show", name])
-    check(shown.status == 0 && shown.output.contains("68"), "`pulse fan curve show` sees the ramp starting at 68 °C")
+    let shown = run(["curve", "show", name])
+    check(shown.status == 0 && shown.output.contains("68"), "`pulse curve show` sees the ramp starting at 68 °C")
     let status = run(["status"])
     check(status.output.contains(name), "`pulse status` shows the curve")
 
     // 2. Changed elsewhere (as over SSH) while the editor is clean: absorbed.
-    let set = run(["fan", "curve", "set", name, "--hysteresis", "4"])
-    check(set.status == 0, "`pulse fan curve set --hysteresis 4` succeeds\(set.status == 0 ? "" : ": " + set.output)")
+    let set = run(["curve", "set", name, "--hysteresis", "4"])
+    check(set.status == 0, "`pulse curve set --hysteresis 4` succeeds\(set.status == 0 ? "" : ": " + set.output)")
     let listed = try? service.curves().curves.first { $0.spec.name == name }?.spec
     check(listed?.hysteresisCelsius == 4, "the app's list sees hysteresis 4 °C")
     if let listed {
@@ -83,7 +83,7 @@ func main() async {
               "a clean editor reloads the change silently")
         // 3. Changed elsewhere while the editor has edits: conflict.
         editor.edit("Steepness") { $0.setSteepness(5) }
-        _ = run(["fan", "curve", "set", name, "--hysteresis", "5"])
+        _ = run(["curve", "set", name, "--hysteresis", "5"])
         if let again = try? service.curves().curves.first(where: { $0.spec.name == name })?.spec {
             check(editor.savedCurveChanged(to: again) == .conflict, "an editor with edits reports a conflict")
         }

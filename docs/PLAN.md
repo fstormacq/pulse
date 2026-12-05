@@ -896,3 +896,59 @@ macOS n'offre donc **aucun signal fiable**, et sa propre heuristique ne reconna�
   - la mise en place unique du certificat de release ;
   - `scripts/install-check.sh` sur le Mac mini ;
   - un tour dans la version de test.
+
+---
+
+## Refonte du cœur hérité de smctl et nouvelle CLI (Pulse 2.0)
+
+Décidé le 05/12/2026. Branche `feat/pulse-core`, une seule PR vers `dev`, titrée `feat(cli)!: …` : la CLI change sans alias, donc **Pulse 2.0.0**.
+
+### Décisions
+- **Garder** : la lecture du matériel (`SMCCore`), le moteur de courbes et le garde-fou (`PolicyEngine`), tout le contrôle de la batterie (limite, plage, charge ponctuelle, décharge, adaptateur, charge pendant la veille) rangé dans son propre sous-système du daemon, les mesures de puissance, de pression thermique et les estimations de batterie.
+- **Retirer** : Sentry, les alertes de smctl (règles, webhook, `exec` en root), le contrôle d'écran DDC, `pulse sensors` et `pulse debug` (la liste brute des clés passe dans `pulse doctor --keys`, en lecture seule : plus aucune écriture SMC libre depuis la CLI).
+- **Compatibilité** : sélecteurs XPC, champs des DTO, clés TOML, services Mach et chemins inchangés. Une config 1.x (avec `[sentry]` ou `[[alert]]`) se charge sans erreur ; ces sections disparaissent à la sauvegarde suivante.
+- **Lanceur** : non touché, donc aucune nouvelle approbation.
+
+### Nouvelle CLI
+```
+pulse                    vue d'ensemble (= status)
+pulse status [--watch]   températures, ventilateurs, puissance, batterie
+pulse profile [nom]      liste / active (auto, silent, balanced…)
+pulse curve list|show|set|delete
+pulse fan set <rpm|%> | auto
+pulse stress [courbe]
+pulse battery            état
+pulse battery limit <80|70-80|off>
+pulse battery charge|discharge <%>
+pulse battery adapter|charging on|off
+pulse config [clé] [valeur]   interval, follow-app…
+pulse service install|uninstall|restart|status|logs
+pulse doctor [--keys]
+```
+
+### Étapes
+1. Retirer Sentry. ✅ `010eab1`
+2. Retirer les alertes, puis le DDC. ✅ `daa6189`, `b4a9690`
+3. Renommer les modules et les types (`SMCtl*` → `Pulse*`, `SmctlDaemon` → `PulseDaemon`, cibles `pulse`/`pulsed`). ✅ `1e03c6c`
+4. Découper le daemon : config, ventilateurs, batterie, façade XPC. ✅ `36d4583`
+5. Nouvelle CLI (en parallèle de 4, fichiers distincts). ✅ `87f31d8`, `f0b09c8`, `bdd6749`, `8f370c7`
+6. Scripts, formule Homebrew, commandes affichées par l'app, README, aide, ARCHITECTURE. ✅
+7. Validation : tests des deux packages, PulseBench, test réel contre le daemon installé (compatibilité XPC dans les deux sens). ✅
+
+### Journal
+- **05/12, étapes 1 à 3** (étapes 2 et 3 par un agent, relues) : tests verts dans les deux packages (161 côté app) ; la CLI renommée parle encore au daemon installé (build précédent). Reste noté pour l'étape 4 : `lastWriteError` n'est plus lu depuis le retrait des alertes.
+- **05/12, étapes 4 à 7.** Le daemon (agent, relu ligne à ligne : même logique, mêmes catégories de journal) et la CLI (agent, puis corrigée) ont été faits en parallèle, chacun dans sa copie de travail, puis la documentation (agent, relue).
+  - **Bug hérité de smctl trouvé** : `#KEY`, le nombre de clés SMC, est big-endian sur tous les Mac. Lu en little-endian, 1 369 clés devenaient 1 493 499 904 et l'énumération ne finissait jamais (des processus bloqués dans le noyau). Corrigé (`bdd6749`) : `pulse doctor --keys` liste les 1 369 clés et leurs valeurs en 0,7 s.
+  - **Corrigé à la relecture de la CLI** : une seule ligne de puissance dans `status` (elle était doublée et contradictoire), colonnes de `profile` alignées, « This Mac has no battery. » sur un Mac de bureau, `service status` qui dit ce qui est installé quand le service ne tourne pas, les derniers anciens noms de commandes.
+  - **Ajouté** : `pulse service restart` relance le service de l'app sans sudo, par XPC comme l'app après une mise à jour (`8f370c7`).
+  - **Compatibilité vérifiée en vrai** : la nouvelle CLI a relancé l'ancien daemon par XPC, puis l'ancienne CLI et l'app déjà ouverte (ancienne version) ont fonctionné avec le nouveau daemon, courbe active.
+  - **Mesures** : 344 tests dans le cœur, 161 dans l'app ; PulseBench sous 1 % pour toutes les phases fermées ; `pulsed` à **0,17 %** de CPU et 17 Mo (avant : 0,22 % et 18 Mo, objectif 0,2 % atteint), binaire de 7,0 à **3,3 Mo** sans Sentry ; `status --watch` vérifié dans un pseudo-terminal (écran alterné, curseur rendu après Ctrl-C).
+  - **Pour toi** : un tour de `pulse` dans ton terminal, `pulse battery` sur le MacBook, et la note de version 2.0 (à écrire au moment de la release : commandes renommées, sans alias).
+- **05/12, `pulse status` redessiné** (à ta demande, inspiré de Mole) : tableau de bord par sections (Températures, Ventilateurs, Système, Sécurité), barres colorées (vert, ambre à 30 °C du plafond, rouge à 10 °C), courbe sous chaque ventilateur, couleurs seulement dans un terminal (`NO_COLOR` respecté), barres à la largeur de la fenêtre. Le texte sans couleur reste identique colonne pour colonne (test). Vérifié par un rendu PNG en clair et en sombre.
+- **05/12, retours du test sur MacBook Pro M1 Pro (macOS 27.2)** : tout fonctionne avec l'ancien et le nouveau daemon. Corrigé :
+  - une ancienne commande 1.x (`sensors`, `fan status`, `daemon install`, `battery status`…) affiche « supprimée en 2.0, utilisez … », au lieu d'être lue comme argument de `status` (pas d'alias) ;
+  - les erreurs d'exécution (pas de service, droits, courbe inconnue) s'affichent sans ligne d'usage, avec le code 1 ; le code 64 reste pour les fautes de syntaxe. `service restart` sur un service installé par la CLI explique que seul celui de l'app se relance sans sudo ;
+  - `curve list` ne montre que tes courbes, `profile` montre tout ;
+  - « not privileged » au sondage d'une clé sans root passe en journal de débogage ;
+  - les 3,3 Mo annoncés sont bien ceux du build release (le test mesurait un build debug).
+- **Batterie sur macOS 27** (ta décision : afficher en lecture seule) : les clés de contrôle de charge (`CHTE`, `CH0B`/`CH0C`) n'existent plus, et leurs remplaçantes refusent l'accès même à root, d'après les outils de la communauté. La limite de macOS (Réglages Système › Batterie › Recharge, `CHLT`, premier octet = pourcentage) est désormais lue par le daemon et affichée par `pulse battery` et `pulse status`. `battery limit` et `battery charge` refusent avec un message qui renvoie vers ce réglage. À valider sur le MacBook : la valeur affichée quand la limite de macOS est désactivée.

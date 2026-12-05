@@ -70,7 +70,7 @@ For a Mac you reach over SSH, or if you prefer Terminal (macOS 14 or later):
 ```console
 $ brew tap fstormacq/tap && brew trust fstormacq/tap
 $ brew install fstormacq/tap/pulse-cli
-$ sudo pulse daemon install
+$ sudo pulse service install
 ```
 
 The app already includes the `pulse` command, so install one or the other.
@@ -156,29 +156,31 @@ In **Settings › Automation**, rules switch the profile for you: while an app o
 ### From Terminal or over SSH
 
 ```console
-$ pulse status
-pulse · daemon 1.0.0 · profile balanced · every 2 s
+$ pulse                       # same as pulse status
+Pulse  ● service 2.0.0  ·  profile balanced  ·  every 2 s
 
 Temperatures
-  CPU     avg 55.5 °C  max 75.0 °C  (Tp3P) · 12 sensors
-  GPU     avg 40.1 °C  max 41.6 °C  (Tg0D) · 4 sensors
-  Board   avg 37.3 °C  max 44.3 °C  (Ts0M) · 13 sensors
+  CPU      ███████████░░░░░░░░░░░░░  56 °C  max 75 °C  Tp3P  12 sensors
+  GPU      █████░░░░░░░░░░░░░░░░░░░  40 °C  max 42 °C  Tg0D  4 sensors
+  Board    ████░░░░░░░░░░░░░░░░░░░░  37 °C  max 44 °C  Ts0M  13 sensors
 
 Fans
-  Fan 0   1341 RPM  9% · target 1340 RPM · manual · range 1000–4900
+  Fan 0    ██░░░░░░░░░░░░░░░░░░░░░░     9%  1341 RPM   → 1340 RPM · manual
+           curve: 75 °C in, 73 °C smoothed → curve asks 1340 RPM
 
-Memory
-  Used    11.6 / 16.0 GB (72%) · app 4.3 · wired 2.0 · compressed 5.3 · pressure normal
-  Swap    0.3 / 1.0 GB
+System
+  Memory   █████████████████░░░░░░░    72%  11.6 / 16.0 GB · pressure normal
+           app 4.3 · wired 2.0 · compressed 5.3 · swap 0.3 / 1.0 GB
+  Power    18.2 W · thermal pressure nominal
 
-Safety  ok · ceiling 100.0 °C (hot-spots 110.0 °C)
+  Safety   ● ok · ceiling 100 °C, hot spots 110 °C
 
-$ pulse fan profile silent                    # switch profile
-$ pulse fan curve set night --from balanced --start 75 --max 60% --activate
-$ pulse fan stress balanced night             # heat the Mac under each, compare
+$ pulse profile silent        # switch profile
+$ pulse curve set night --from balanced --start 75 --max 60% --activate
+$ pulse stress balanced night  # heat the Mac under each, compare
 ```
 
-Every command accepts `--json`. The [full list](#command-reference) is below.
+In a terminal, `pulse status` uses colours: green, amber and red as readings near their limit (`NO_COLOR=1` turns them off). Commands that show something accept `--json`. The [full list](#command-reference) is below.
 
 ## Updates
 
@@ -193,7 +195,7 @@ The fan service updates itself: the next time Pulse starts, it restarts its serv
 ## How Pulse keeps your Mac safe
 
 - **A temperature guard you can't turn off.** If a sensor stays above 100 °C (110 °C for the chip's hot spots), or if no sensor can be read, Pulse hands the fans back to macOS and notifies you. Near the limit it reads the sensors every second.
-- **Quitting gives the fans back.** When Pulse quits, crashes or is force quit, macOS takes the fans back, and your curve resumes when you open Pulse again. To keep a curve running without the app, turn on **Settings › Service › Keep curves running when Pulse is closed**, or run `pulse fan follow-app off`. Curves set only with the `pulse` command keep running, as they always have. A stress test cut short by a crash puts your profile back too.
+- **Quitting gives the fans back.** When Pulse quits, crashes or is force quit, macOS takes the fans back, and your curve resumes when you open Pulse again. To keep a curve running without the app, turn on **Settings › Service › Keep curves running when Pulse is closed**, or run `pulse config follow-app off`. Curves set only with the `pulse` command keep running, as they always have. A stress test cut short by a crash puts your profile back too.
 - **The service never leaves a fan behind.** When it stops or is uninstalled, it hands every fan back to macOS first. If it is killed, launchd restarts it, and it takes over again: your curve if one should run, macOS otherwise.
 - **One small privileged service.** Only `pulsed` writes to the hardware. The app and the `pulse` command ask it over XPC, and it checks every request.
 - **It degrades gracefully.** If a macOS update changes the hardware interface, fan control turns read-only and says so.
@@ -208,7 +210,7 @@ To keep your curves for later, use **Settings › Service › Uninstall…** ins
 Command line only:
 
 ```console
-$ sudo pulse daemon uninstall      # stops the service and hands the fans back to macOS
+$ sudo pulse service uninstall      # stops the service and hands the fans back to macOS
 $ brew uninstall fstormacq/tap/pulse-cli
 ```
 
@@ -258,7 +260,7 @@ Below the ramp, a curve with a 0 % floor can do one of three things, chosen per 
 > allow_below_minimum = true
 > ```
 >
-> then `sudo pulse daemon restart`. The temperature guard stays active in every mode.
+> then `pulse service restart`. The temperature guard stays active in every mode.
 
 </details>
 
@@ -288,6 +290,8 @@ idle = "minimum"        # at 0 %: "system" (default), "minimum" or "off"
 check = true            # daily check for new releases on GitHub
 ```
 
+Sections from older versions (`[sentry]`, `[[alert]]`) are ignored.
+
 </details>
 
 <details>
@@ -310,19 +314,17 @@ At rest, the app uses about 0.1 % CPU and 20 MB. With a curve active, the servic
 
 | Command | What it does |
 |---|---|
-| `pulse status [--watch]` | Temperatures, fans, memory and swap, profile, curve, power, safety, other fan apps |
-| `pulse fan profile auto\|silent\|balanced\|performance\|<curve>` | Switch profile |
-| `pulse fan curve list\|show\|set\|delete` | Manage curves (`set --dry-run` previews) |
-| `pulse fan stress <profile>… [--load s] [--cool s] [--cpu-only] [--csv file]` | Stress test one or more profiles and compare them |
-| `pulse fan interval [1-5] [--on-battery]` | How often the sensors are read |
-| `pulse fan follow-app [on\|off]` | Whether curves stop when the app quits |
-| `pulse fan set <rpm>` / `pulse fan auto` | Fixed speed / back to macOS |
-| `pulse doctor [--test-fans]` | Diagnostic report for bug reports |
-| `pulse sensors`, `pulse power status` | Raw sensors, thermal pressure and power |
-| `pulse daemon install\|uninstall\|restart\|status\|logs` | Manage the fan service |
-| `pulse battery …`, `pulse display …`, `pulse alert …` | Inherited from smctl ([docs](docs/smctl-README.md)) |
+| `pulse` or `pulse status [--watch]` | Temperatures, fans, memory and swap, profile, curve, power, battery, safety, other fan apps |
+| `pulse profile [auto\|silent\|balanced\|performance\|<curve>]` | List the profiles, or switch |
+| `pulse curve list\|show\|set\|delete` | Manage your own curves (`set --dry-run` previews) |
+| `pulse fan set <rpm\|%> [--fan N] [--force]` / `pulse fan auto` | Hold the fans at a speed / back to macOS |
+| `pulse stress [<profile>…] [--load s] [--cool s] [--settle s] [--cpu-only] [--csv file]` | Stress test one or more profiles and compare them |
+| `pulse battery [limit <80\|70-80\|off>\|charge\|discharge\|adapter\|charging]` | Battery level and times, charge limit and manual control. On Macs whose SMC gives no charging control (macOS 27), Pulse shows the limit set in System Settings › Battery › Charging and refuses its own |
+| `pulse config [interval\|battery-interval\|follow-app] [value]` | Show or change the service's settings |
+| `pulse service install\|uninstall\|restart\|status\|logs` | Manage the fan service |
+| `pulse doctor [--test-fans] [--keys]` | Diagnostic report for bug reports |
 
-All commands accept `--json`.
+Commands that show something accept `--json`. Add `--help` to any command for its options.
 
 ## For developers
 
@@ -341,7 +343,7 @@ $ make test                    # both packages
 $ make help                    # every target
 ```
 
-Command line only: `swift build -c release && sudo .build/release/pulse daemon install`. A build from source is version `0.0.0-dev`: it never offers updates and never replaces a released service.
+Command line only: `swift build -c release && sudo .build/release/pulse service install`. A build from source is version `0.0.0-dev`: it never offers updates and never replaces a released service.
 
 </details>
 
@@ -355,7 +357,7 @@ pulse CLI ───────────────────────�
                                           │          └─ /etc/pulse/config.toml
 ```
 
-- `Sources/`: the core package, built on smctl's code: SMC access, policy engine, daemon, XPC protocol and client, CLI.
+- `Sources/`: the core package: SMC access, policy engine, daemon, XPC protocol and client, CLI.
 - `App/`: the menu bar app, a separate SwiftPM package (open `App/Package.swift` in Xcode).
 - Details, tests and tools: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Design notes and history: [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/PLAN.md](docs/PLAN.md) (in French).
 
@@ -363,7 +365,7 @@ pulse CLI ───────────────────────�
 
 ## Built on smctl
 
-Pulse started as a fork of [**smctl**](https://github.com/leaperone/smctl) by harryisfish and contributors (MIT). smctl provided the hardware layer, the privileged service, the fan curve engine and its safety mechanisms, plus battery, power and display control. Pulse has since grown its own way and is developed independently. It still picks up useful smctl changes, one at a time.
+Pulse started as a fork of [**smctl**](https://github.com/leaperone/smctl) by harryisfish and contributors (MIT). From smctl, Pulse kept the SMC layer, the foundations of the curve engine and the safety guard, and battery control. Pulse 2.0 removed smctl's alerts, display (DDC) control, Sentry reporting, and the `sensors`, `power` and `debug` commands, and rewrote the command line and split the daemon into smaller files. Pulse is developed independently. It still picks up useful smctl changes, one at a time. smctl's original notes are in [docs/smctl](docs/smctl/README.md).
 
 ## License
 

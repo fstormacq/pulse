@@ -19,13 +19,13 @@ cp "$CONFIG" "$BACKUP"
 restore() {
     cp "$BACKUP" "$CONFIG"
     rm -f "$BACKUP"
-    "$PULSE" daemon restart >/dev/null
+    "$PULSE" service restart >/dev/null
     echo "Config restored, daemon restarted (the guard is released: expect the all-clear notification)."
 }
 trap restore EXIT
 
 echo "1. Activating $PROFILE so fans are under Pulse's control…"
-"$PULSE" fan profile "$PROFILE" >/dev/null
+"$PULSE" profile "$PROFILE" >/dev/null
 # A fixed ceiling fails on a cool Mac (a Mac mini idles near 35 °C), so it sits
 # 3 °C below the hottest reading right now. Tp* hot-spots get +10 °C on top of
 # the ceiling, so they count 10 °C lower.
@@ -36,8 +36,8 @@ hottest = max(t["celsius"] - (10 if t["key"].startswith("Tp") else 0) for t in t
 print(max(int(hottest) - 3, 20))')"
 echo "2. Lowering the safety ceiling to $CEILING °C (any sensor above it trips the guard)…"
 sed -i '' -E "s/^temp_ceiling = .*/temp_ceiling = $CEILING.0/" "$CONFIG"
-"$PULSE" daemon restart >/dev/null
-"$PULSE" fan profile "$PROFILE" >/dev/null
+"$PULSE" service restart >/dev/null
+"$PULSE" profile "$PROFILE" >/dev/null
 
 echo "3. Waiting for the guard (about 2 s)…"
 for _ in $(seq 1 20); do
