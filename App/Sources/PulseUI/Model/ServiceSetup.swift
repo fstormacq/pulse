@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 import ProductIdentity
-import SMCtlClient
-import SMCtlProtocol
+import PulseClient
+import PulseProtocol
 
 /// Which explanation Pulse shows before it asks macOS for the service.
 public enum ServiceExplainer: String, CaseIterable, Equatable, Sendable {

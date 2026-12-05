@@ -1,5 +1,5 @@
 import AppKit
-import SMCtlClient
+import PulseClient
 
 /// What one frame of the menu bar item shows.
 public struct MenuBarDrawing: Equatable, Sendable {

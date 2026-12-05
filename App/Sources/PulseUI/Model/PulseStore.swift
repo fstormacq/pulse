@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 import PolicyEngine
-import SMCtlClient
-import SMCtlProtocol
+import PulseClient
+import PulseProtocol
 
 public enum DaemonState: Equatable, Sendable {
     case connecting
@@ -515,7 +515,7 @@ public final class PulseStore {
     }
 
     nonisolated static func describe(_ error: Error) -> String {
-        if let error = error as? SMCtlClientError {
+        if let error = error as? PulseClientError {
             return error.localizedDescription
         }
         return (error as? LocalizedError)?.errorDescription ?? String(describing: error)

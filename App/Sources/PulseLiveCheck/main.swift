@@ -1,7 +1,7 @@
 import Foundation
 import PolicyEngine
 import PulseUI
-import SMCtlProtocol
+import PulseProtocol
 
 // End-to-end check of the curve editor's path against the real daemon:
 //   swift run --package-path App PulseLiveCheck <path to the pulse CLI>

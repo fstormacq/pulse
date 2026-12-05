@@ -1,6 +1,6 @@
 import PolicyEngine
 import ProductIdentity
-import SMCtlProtocol
+import PulseProtocol
 import SwiftUI
 
 /// The Curves pane: built-in presets and user curves on the left, the selected

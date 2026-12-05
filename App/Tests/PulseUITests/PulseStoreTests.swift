@@ -1,7 +1,7 @@
 import Foundation
 import PolicyEngine
-import SMCtlClient
-import SMCtlProtocol
+import PulseClient
+import PulseProtocol
 import AppKit
 import Testing
 @testable import PulseUI

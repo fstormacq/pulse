@@ -1,6 +1,6 @@
 import AppKit
 import ProductIdentity
-import SMCtlProtocol
+import PulseProtocol
 import SwiftUI
 
 /// Settings panes, hosted by `SettingsWindowController` in a toolbar-style tab

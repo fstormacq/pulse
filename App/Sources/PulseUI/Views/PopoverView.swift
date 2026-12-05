@@ -1,7 +1,7 @@
 import Charts
 import PolicyEngine
-import SMCtlClient
-import SMCtlProtocol
+import PulseClient
+import PulseProtocol
 import ProductIdentity
 import SwiftUI
 

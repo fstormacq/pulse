@@ -1,7 +1,7 @@
 import AppKit
 import PolicyEngine
 import PulseUI
-import SMCtlClient
+import PulseClient
 import SwiftUI
 
 // Renders the popover and settings with sample data to PNG files:

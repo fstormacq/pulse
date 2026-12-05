@@ -1,8 +1,8 @@
 import AppKit
 import Foundation
 import ServiceManagement
-import SMCtlClient
-import SMCtlProtocol
+import PulseClient
+import PulseProtocol
 import Testing
 @testable import PulseUI
 

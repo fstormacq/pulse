@@ -1,6 +1,6 @@
 import Foundation
-import SMCtlClient
-import SMCtlProtocol
+import PulseClient
+import PulseProtocol
 
 /// How the menu bar item arranges its readings.
 public enum MenuBarLayout: String, CaseIterable, Identifiable, Sendable {
