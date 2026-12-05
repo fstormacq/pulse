@@ -24,7 +24,7 @@ final class DaemonEndpointTests: XCTestCase {
 
         let classic = DaemonInstallations.detect(fileExists: { $0 == ProductIdentity.launchDaemonPlistPath }, isRegistered: { _ in false })
         XCTAssertEqual(classic.active, .classic)
-        XCTAssertTrue(classic.summary.contains("pulse daemon install"))
+        XCTAssertTrue(classic.summary.contains("pulse service install"))
 
         let app = DaemonInstallations.detect(fileExists: { _ in false }, isRegistered: { $0 == ProductIdentity.appServiceLabel })
         XCTAssertEqual(app.active, .app)

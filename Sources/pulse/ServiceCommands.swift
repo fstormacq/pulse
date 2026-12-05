@@ -41,22 +41,29 @@ struct ServiceStatus: ParsableCommand {
     var json = false
 
     func run() throws {
-        let status: DaemonStatusDTO = try withDaemon { try DaemonClient().getDaemonStatus() }
+        let client = DaemonClient()
+        let status: DaemonStatusDTO
+        let ping: PingDTO
+        do {
+            status = try client.getDaemonStatus()
+            ping = try client.ping()
+        } catch let error as PulseClientError {
+            // Not running is a status, not a usage error: say what is installed.
+            if json { throw ValidationError(error.localizedDescription) }
+            let installs = DaemonInstallations.detect()
+            print("\(ProductIdentity.daemonName): not running")
+            print("  installed: \(installs.appServiceLoaded ? DaemonServiceKind.app.title : installs.classicInstalled ? DaemonServiceKind.classic.title : "no")")
+            print("  \(error.localizedDescription)")
+            throw ExitCode.failure
+        }
         if json {
             print(try CLIJSON.encodeString(status))
             return
         }
-        let ping: PingDTO = try withDaemon { try DaemonClient().ping() }
         print("\(ProductIdentity.daemonName) \(ping.version): running")
         print("  installed by: \(Self.installedBy(status.service, installs: DaemonInstallations.detect()))")
         print("  config: \(status.configPath)")
-        print("  period: \(format(status.periodSeconds))s")
-        print("  last evaluation: \(status.lastEvaluation.map { CLIFormatters.iso8601.string(from: $0) } ?? "-")")
-        print("  last error: \(status.lastError ?? "-")")
-    }
-
-    private func format(_ value: Double) -> String {
-        String(format: "%.0f", value)
+        if let error = status.lastError { print("  last error: \(error)") }
     }
 
     /// The running daemon's install (daemons before 1.3 report none: classic),

@@ -53,7 +53,7 @@ public enum FanLeaseAction: String, Codable, Equatable, Sendable {
     case release
     /// Drops the lease and lets curves run without the app (`follow_app = false`).
     case keepRunning
-    /// `follow_app = true` without taking a lease (`pulse fan follow-app on`):
+    /// `follow_app = true` without taking a lease (`pulse config follow-app on`):
     /// curves pause at once if no app holds one.
     case followApp
 }

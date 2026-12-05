@@ -68,7 +68,7 @@ public final class PulseDaemon: @unchecked Sendable {
     var lastEvaluation: Date?
     var lastError: String?
     /// Set when the on-disk config fails to parse. The daemon keeps running on
-    /// defaults, so without this the failure was invisible — `daemon status` showed
+    /// defaults, so without this the failure was invisible — `service status` showed
     /// `last error: -` while silently ignoring the user's config (issue #9).
     var configError: String?
     private var timer: DispatchSourceTimer?

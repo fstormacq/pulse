@@ -6,7 +6,7 @@ public enum DaemonServiceKind: String, Codable, Equatable, Sendable {
     /// Registered by Pulse.app with `SMAppService` and approved in System
     /// Settings › Login Items; runs the app's own `pulsed` through the launcher.
     case app
-    /// `sudo pulse daemon install` (the `pulse-cli` formula, and Pulse.app up to
+    /// `sudo pulse service install` (the `pulse-cli` formula, and Pulse.app up to
     /// 1.2): a copy in /Library/PrivilegedHelperTools and a plist in /Library/LaunchDaemons.
     case classic
 
@@ -28,12 +28,12 @@ public enum DaemonServiceKind: String, Codable, Equatable, Sendable {
     public var title: String {
         switch self {
         case .app: "Pulse.app (System Settings › Login Items)"
-        case .classic: "\(ProductIdentity.cliName) daemon install"
+        case .classic: "\(ProductIdentity.cliName) service install"
         }
     }
 }
 
-/// The running daemon's install, in telemetry and `daemon status`. Absent from
+/// The running daemon's install, in telemetry and `service status`. Absent from
 /// daemons before 1.3, which were all classic installs.
 public struct DaemonServiceDTO: Codable, Equatable, Sendable {
     public var kind: DaemonServiceKind

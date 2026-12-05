@@ -190,7 +190,7 @@ extension PulseDaemon {
     /// classic install would only restart its own old copy.
     func restartService() throws {
         guard service.kind == .app else {
-            throw DaemonError.unsupported("Only Pulse.app's service restarts on request. Use 'sudo \(ProductIdentity.cliName) daemon restart'.")
+            throw DaemonError.unsupported("Only Pulse.app's service restarts on request. Use 'sudo \(ProductIdentity.cliName) service restart'.")
         }
         logger.notice("Restart requested (update); handing the fans back and exiting")
         // After the reply has gone out.

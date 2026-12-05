@@ -227,6 +227,11 @@ struct BatteryAdapter: ParsableCommand {
 }
 
 func printBatteryStatus(_ status: BatteryStatusDTO) {
+    // A desktop Mac: nothing to read and nothing to control.
+    if status.chargePercent == nil, status.chargingControlGroup == nil, status.adapterControlGroup == nil {
+        print("This Mac has no battery.")
+        return
+    }
     print("Battery")
     print("  charge: \(status.chargePercent.map { "\($0)%" } ?? "unreadable")")
     print("  charging: \(status.isCharging.map { $0 ? "yes" : "no" } ?? "unknown")")

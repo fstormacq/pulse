@@ -5,7 +5,7 @@ import PulseProtocol
 import XCTest
 @testable import pulse
 
-/// The CLI side of the two installs: the app's property list, `daemon install`
+/// The CLI side of the two installs: the app's property list, `service install`
 /// refusing to compete with the app's service, `daemon status` and `doctor`.
 final class AppServiceCommandTests: XCTestCase {
     private func plist(_ text: String) throws -> [String: Any] {
@@ -43,7 +43,7 @@ final class AppServiceCommandTests: XCTestCase {
 
     func testDaemonStatusSaysWhoInstalledIt() {
         let none = DaemonInstallations(classicInstalled: false, appServiceLoaded: false)
-        XCTAssertEqual(ServiceStatus.installedBy(nil, installs: none), "pulse daemon install", "a daemon before 1.3 is classic")
+        XCTAssertEqual(ServiceStatus.installedBy(nil, installs: none), "pulse service install", "a daemon before 1.3 is classic")
         XCTAssertEqual(ServiceStatus.installedBy(DaemonServiceDTO(kind: .app, appBundlePath: "/Applications/Pulse.app"), installs: none),
                        "Pulse.app (System Settings › Login Items), from /Applications/Pulse.app")
         let both = DaemonInstallations(classicInstalled: true, appServiceLoaded: true)
@@ -90,7 +90,7 @@ final class DoctorServiceTests: XCTestCase {
 
     func testTheRunningInstallIsReported() {
         XCTAssertTrue(check("service", report(running: true, service: .app, appLoaded: true)).first?.detail.contains("Pulse.app") == true)
-        XCTAssertEqual(check("service", report(running: true, service: .classic, classic: true)).first?.detail, "pulse daemon install")
+        XCTAssertEqual(check("service", report(running: true, service: .classic, classic: true)).first?.detail, "pulse service install")
     }
 
     func testAnOutOfDateAppServiceIsLeftToTheApp() {

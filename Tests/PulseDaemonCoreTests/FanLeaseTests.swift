@@ -399,7 +399,7 @@ final class FanLeaseTests: XCTestCase {
         XCTAssertEqual(reloadedConfig().fan.profile, "flat")
     }
 
-    /// `pulse daemon uninstall` sets every fan to auto through the daemon, then
+    /// `pulse service uninstall` sets every fan to auto through the daemon, then
     /// boots it out (SIGTERM).
     func testUninstallHandsEveryFanBack() throws {
         let (backend, daemon) = makeDaemon(celsius: 70)

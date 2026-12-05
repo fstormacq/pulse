@@ -299,8 +299,12 @@ struct StatusReport: Codable, Equatable {
         let draw = power.map { "\($0.name) \(String(format: "%.1f", $0.value)) \($0.unit ?? "")" }.joined(separator: " · ")
         if thermal != nil || !power.isEmpty {
             out += "\nPower\n"
-            if let thermal { out += "  " + Self.thermalSummary(thermal) + "\n" }
-            if !draw.isEmpty { out += "  " + draw + "\n" }
+            // One line: the CLI's own reading when it has one, else the daemon's.
+            if let thermal {
+                out += "  " + Self.thermalSummary(thermal) + "\n"
+            } else if !draw.isEmpty {
+                out += "  " + draw + "\n"
+            }
         }
 
         if let battery {

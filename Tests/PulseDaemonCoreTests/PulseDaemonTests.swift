@@ -484,7 +484,7 @@ final class PulseDaemonTests: XCTestCase {
     }
 
     func testMalformedConfigSurfacesInDaemonStatusAndFallsBackToDefaults() throws {
-        // Part 2: a genuine type error must be visible in `daemon status`, not
+        // Part 2: a genuine type error must be visible in `service status`, not
         // silently swallowed while the daemon runs on defaults.
         try """
         [safety]

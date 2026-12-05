@@ -224,12 +224,13 @@ struct CurveList: ParsableCommand {
             + list.curves.map { entry in
                 (entry.spec.name, entry.builtin ? "built-in" : "custom", curveSummary(entry.spec))
             }
+        let width = (rows.map(\.0) + list.invalid.keys).map(\.count).max().map { $0 + 2 } ?? 14
         for (name, kind, summary) in rows {
             let marker = name == list.activeProfile ? "●" : " "
-            out += "\(marker) \(pad(name, 14))\(pad(kind, 10))\(summary)\n"
+            out += "\(marker) \(pad(name, width))\(pad(kind, 10))\(summary)\n"
         }
         for (name, reason) in list.invalid.sorted(by: { $0.key < $1.key }) {
-            out += "! \(pad(name, 14))\(pad("invalid", 10))\(reason)\n"
+            out += "! \(pad(name, width))\(pad("invalid", 10))\(reason)\n"
         }
         return out
     }
