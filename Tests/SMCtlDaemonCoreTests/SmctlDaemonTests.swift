@@ -381,33 +381,9 @@ final class SmctlDaemonTests: XCTestCase {
         XCTAssertEqual(alert?.rule?.trigger.kind, .temp)
     }
 
-    func testSentryConfigDecodesFromToml() throws {
-        try """
-        [sentry]
-        dsn = "https://public@example.invalid/1"
-        environment = "staging"
-        debug = true
-        traces_sample_rate = 0.25
-        """.write(toFile: configPath, atomically: true, encoding: .utf8)
-
-        let daemon = makeDaemon(backend: RecordingBackend(), capabilities: .oneFan)
-        XCTAssertEqual(daemon.config.sentry.dsn, "https://public@example.invalid/1")
-        XCTAssertEqual(daemon.config.sentry.environment, "staging")
-        XCTAssertTrue(daemon.config.sentry.debug)
-        XCTAssertEqual(daemon.config.sentry.traces_sample_rate, 0.25)
-    }
-
-    func testSentrySampleRateIsClamped() throws {
-        try """
-        [sentry]
-        traces_sample_rate = 2.0
-        """.write(toFile: configPath, atomically: true, encoding: .utf8)
-
-        let daemon = makeDaemon(backend: RecordingBackend(), capabilities: .oneFan)
-        XCTAssertEqual(daemon.config.sentry.traces_sample_rate, 1)
-    }
-
-    func testWriteConfigPreservesSentry() throws {
+    /// Configs written by Pulse 1.x carry a `[sentry]` section: it is ignored,
+    /// never a parse error, and dropped at the next save.
+    func testLegacySentrySectionIsIgnored() throws {
         try """
         [battery]
         limit = "80"
@@ -420,13 +396,11 @@ final class SmctlDaemonTests: XCTestCase {
         """.write(toFile: configPath, atomically: true, encoding: .utf8)
 
         let daemon = makeDaemon(backend: RecordingBackend(), capabilities: .oneFan)
+        XCTAssertNil(daemon.configError)
+        XCTAssertEqual(daemon.config.battery.limit, "80")
         try daemon.setChargeLimit("70-80")
-
-        let reloaded = makeDaemon(backend: RecordingBackend(), capabilities: .oneFan)
-        XCTAssertEqual(reloaded.config.sentry.dsn, "https://public@example.invalid/1")
-        XCTAssertEqual(reloaded.config.sentry.environment, "staging")
-        XCTAssertTrue(reloaded.config.sentry.debug)
-        XCTAssertEqual(reloaded.config.sentry.traces_sample_rate, 0.5)
+        let text = try String(contentsOfFile: configPath, encoding: .utf8)
+        XCTAssertFalse(text.contains("[sentry]"))
     }
 
     func testWriteConfigPreservesAlerts() throws {
