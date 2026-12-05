@@ -46,7 +46,7 @@ Modules are listed from the bottom of the dependency graph to the top.
 | `ProductIdentity.swift` | Every product-specific name: CLI and daemon names, mach service, LaunchDaemon and helper paths, config path, log subsystem, GitHub and Homebrew names. |
 | `PulseVersion.swift` | The version, `0.0.0-dev` in the repository. `scripts/set-version.sh` writes the real one for a release build. |
 
-**Why**: smctl's code refers to these constants instead of literals, so Pulse could rename everything (smctl → pulse, `dev.smctl.*` → `com.stormacq.pulse.*`) by editing one file.
+**Why**: smctl's code refers to these constants instead of literals, so Pulse could rename everything (the old smctl names → `pulse`, `com.stormacq.pulse.*`) by editing one file.
 
 ### `PulseLauncherCore` and `pulse-launcher`: the stable launcher
 
@@ -77,8 +77,7 @@ Modules are listed from the bottom of the dependency graph to the top.
 |---|---|
 | `FanCurveSpec.swift` | A curve as data: points or shape, sensors, hysteresis, rise and fall rates, smoothing, idle behaviour, validation. The built-in presets (`FanCurvePresets`: silent, balanced, performance) and reserved names. |
 | `FanCurveShape.swift` | The shapes (linear, sigmoid, exponential, logarithmic, steps) as normalized functions, compiled to ~32 points, and `FanSpeedRange` (% ↔ RPM for one fan). |
-| `PolicyEngine.swift` | `FanCurveEngine` (aggregation, smoothing, hysteresis, rate limiting), `FanSafetyGuard`, and smctl's battery and sleep state machines. |
-| `AlertEngine.swift` | smctl's alert rules. |
+| `PolicyEngine.swift` | `FanCurveEngine` (aggregation, smoothing, hysteresis, rate limiting), `FanSafetyGuard`, and the battery and sleep state machines (from smctl). |
 
 **Why**: pure functions of their inputs and a clock (`PolicyClock`). The daemon runs them on real readings; the app runs the same code to draw a live preview of a curve being edited (`CurvePreview`). Every behaviour of a curve is unit-tested here, without a daemon.
 
@@ -100,9 +99,9 @@ Every method takes and returns JSON-encoded `Data` (`PulseXPCCoding`), so adding
 | `PulseDaemonClient.swift` | Pulse's calls on that connection. |
 | `PulseSystemInfo.swift` | Sensor groups (CPU `Tp*`, GPU `Tg*`, board `Ts*`) and summaries; detection of other fan apps. |
 | `PulseMemory.swift` | Memory, swap and memory pressure (`host_statistics64`, `vm.swapusage`, `kern.memorystatus_vm_pressure_level`). No privileges needed, so the app and `pulse status` read them directly, without the daemon. |
-| `PulseStress.swift` | The stress test engine (CPU and Metal load, sampling, summary), used by `pulse fan stress` and the app. |
+| `PulseStress.swift` | The stress test engine (CPU and Metal load, sampling, summary), used by `pulse stress` and the app. |
 | `PulseUpdates.swift` | `InstallChannel` (cask, formula, download, source) and `DaemonUpdateDecision` (when to replace the daemon). |
-| `DaemonEndpoint.swift` | Which install a client talks to (the app's service when launchd has it loaded, else the classic one), `DaemonInstallations` (what is installed, for `doctor`, `daemon status` and `daemon install`), and `LaunchdJobInfo` (`launchctl print`, to explain a service that does not answer). |
+| `DaemonEndpoint.swift` | Which install a client talks to (the app's service when launchd has it loaded, else the classic one), `DaemonInstallations` (what is installed, for `doctor`, `service status` and `service install`), and `LaunchdJobInfo` (`launchctl print`, to explain a service that does not answer). |
 
 **Why**: everything the CLI and the app both need, so they behave the same.
 
@@ -116,7 +115,7 @@ Every method takes and returns JSON-encoded `Data` (`PulseXPCCoding`), so adding
 | `Fans.swift` | The fan side: manual targets, auto, profiles, the 1 Hz tick, the safety guard, the reconciliation at start, and the fan status. |
 | `FanCurves.swift` | The fan curve runtime: compiling shapes, running the active curve at each read, the write dead band, handing fans back to macOS at 0 %, curve management and telemetry. |
 | `Sampling.swift` | The configurable sensor interval (1–5 s, slower on battery, every second near the safety ceiling). |
-| `FanLease.swift` | The app's fan lease: curves pause (fans back to macOS, saved profile kept) when the last app holding a lease disconnects, and at start until the app reconnects, when `[fan] follow_app` is set (`pulse fan follow-app`). Also puts back the profile a stress test replaced when its connection ends or at start (`[fan] restore_profile`). |
+| `FanLease.swift` | The app's fan lease: curves pause (fans back to macOS, saved profile kept) when the last app holding a lease disconnects, and at start until the app reconnects, when `[fan] follow_app` is set (`pulse config follow-app`). Also puts back the profile a stress test replaced when its connection ends or at start (`[fan] restore_profile`). |
 | `AppService.swift` | The app's service: removes the classic install when it starts (`ClassicInstallMigration`), restarts on request after an app update (`restartService`), links `/usr/local/bin/pulse` to the app's CLI (`installCommandLineTool`). |
 | `XPCService.swift` | `XPCService`, which implements every method of `PulseDaemonXPCProtocol`, write authorization, and the listener delegate that owns what a connection holds. |
 | `CodeSignPolicy.swift` | Client authorization: same Team ID for Developer ID builds; without a Team ID (Pulse's case, self-signed or ad hoc), writes are allowed to root and administrator accounts. |
@@ -127,17 +126,24 @@ At every sensor read, the daemon: reads a snapshot → checks the safety guard �
 
 **The fan lease.** The app, while it runs, holds a lease over its XPC connection (`setFanLease`). When the connection ends, whatever the cause (quit, crash, `kill -9`, the app trashed), the daemon's `invalidationHandler` drops the lease, and when no holder is left it hands every fan back to macOS without touching the saved profile: the pause is the runtime override `runtimeFanProfile = "auto"`. Taking the lease again resumes the curve. Telemetry reports the lease per connection (`TelemetryDTO.fanLease`), so the app notices a new connection (daemon restarted or upgraded) and takes it again; an older daemon has no `fanLease`, and the app then never sends the method. The CLI never takes a lease, and with *Keep curves running when Pulse is closed* the app gives it up (`follow_app = false`): curves then run without the app, as before.
 
-### `smctl`: the CLI (`pulse`)
+### `pulse`: the CLI
+
+The command tree is flat: `status` (the default), `profile`, `curve`, `fan`, `stress`, `battery`, `config`, `service`, `doctor`.
 
 | File | What |
 |---|---|
-| `SMCtl.swift` (smctl) | The command tree (ArgumentParser), smctl's commands, `daemon install|uninstall|restart|status|logs`, and `main()`, which installs the daemon auto-update hook. |
-| `PulseCommands.swift` | `pulse status`, `pulse fan curve …`, `pulse fan interval`, `pulse fan stress`. |
+| `PulseCLI.swift` | The root command (ArgumentParser), the shared helpers (`CLIJSON`, daemon error mapping), and `main()`, which installs the daemon auto-update hook. |
+| `StatusCommand.swift` | `pulse status` (and plain `pulse`): the overview, `--watch`, `--json`. |
+| `ProfileCommand.swift` | `pulse profile`: list or switch profiles. |
+| `CurveCommands.swift` | `pulse curve list|show|set|delete`, and `pulse stress`. |
+| `FanCommands.swift` | `pulse fan set` and `pulse fan auto`. |
+| `BatteryCommands.swift` | `pulse battery` and its subcommands (limit, charge, discharge, adapter, charging). |
+| `ConfigCommand.swift` | `pulse config`: interval, battery-interval, follow-app. |
+| `ServiceCommands.swift` | `pulse service install|uninstall|restart|status|logs`, and the hidden `service plist`. |
 | `DoctorCommand.swift` | `pulse doctor`: the diagnostic report for bug reports. |
 | `DaemonAutoUpdate.swift` | Replaces an older classic daemon through `sudo` on the first command in a terminal. Never the app's service: the app restarts it itself. |
-| `Display.swift` | smctl's display control (DDC), with the C helpers in `Sources/DisplayDDC`. |
 
-`pulse daemon install` copies the `pulsed` found next to the CLI (following symlinks, so Homebrew's `bin` and the app's `Contents/Helpers` both work) into `/Library/PrivilegedHelperTools/` and registers the LaunchDaemon. It refuses while the app's service is loaded. The hidden `pulse daemon plist [--app-service]` prints either install's property list; `build-app.sh` uses it.
+`pulse service install` copies the `pulsed` found next to the CLI (following symlinks, so Homebrew's `bin` and the app's `Contents/Helpers` both work) into `/Library/PrivilegedHelperTools/` and registers the LaunchDaemon. It refuses while the app's service is loaded. The hidden `pulse service plist [--app-service]` prints either install's property list; `build-app.sh` uses it.
 
 ## App package: `App/Sources/`
 
@@ -185,13 +191,13 @@ Two installs exist, with their own launchd labels and mach services, so they nev
 
 | | Pulse.app's service | Classic |
 |---|---|---|
-| Installed by | `SMAppService.daemon` (`ServiceSetup`), approved once in System Settings › Login Items | `sudo pulse daemon install` (the `pulse-cli` formula; Pulse.app up to 1.2) |
+| Installed by | `SMAppService.daemon` (`ServiceSetup`), approved once in System Settings › Login Items | `sudo pulse service install` (the `pulse-cli` formula; Pulse.app up to 1.2) |
 | Label and mach service | `com.stormacq.pulse.service` | `com.stormacq.pulse.daemon` |
 | Runs | `Contents/MacOS/pulse-launcher`, which checks and `execv`s a copy of `Contents/Helpers/pulsed` in `/Library/PrivilegedHelperTools/com.stormacq.pulse.service/` | `/Library/PrivilegedHelperTools/com.stormacq.pulse.daemon` |
 | Updated by | the app: it asks the service to restart (`restartService`), launchd starts the launcher again, which runs the new `pulsed`. No password, no new approval. | the CLI (`DaemonAutoUpdate`, through `sudo`) |
-| Removed by | **Settings › Service › Uninstall…** (`unregister`, no password), or trashing the app | `sudo pulse daemon uninstall` |
+| Removed by | **Settings › Service › Uninstall…** (`unregister`, no password), or trashing the app | `sudo pulse service uninstall` |
 
-Clients connect to the app's service when launchd has it loaded, otherwise to the classic one (`DaemonEndpoint`). Only one runs at a time: the app's service, when it starts as root and before it touches the SMC, boots the classic job out (which hands the fans back on SIGTERM) and deletes its files, keeping `/etc/pulse`; `pulse daemon install` refuses while the app's service is loaded. An app that finds a classic daemon offers to move it (one approval).
+Clients connect to the app's service when launchd has it loaded, otherwise to the classic one (`DaemonEndpoint`). Only one runs at a time: the app's service, when it starts as root and before it touches the SMC, boots the classic job out (which hands the fans back on SIGTERM) and deletes its files, keeping `/etc/pulse`; `pulse service install` refuses while the app's service is loaded. An app that finds a classic daemon offers to move it (one approval).
 
 macOS pins the launcher's cdhash: if it changes, the service stops with `spawn failed` (exit 78, "needs LWCR update") while `SMAppService` still says enabled. The app shows that as *not responding* and offers to approve it again (unregister, then register). That is why the launcher is committed and never rebuilt by accident. Signing is in [CONTRIBUTING.md](../CONTRIBUTING.md#signing).
 
@@ -209,7 +215,7 @@ macOS pins the launcher's cdhash: if it changes, the service stops with `spawn f
 | `Tests/PulseProtocolTests` | DTO compatibility between versions, version comparison. |
 | `Tests/PulseClientTests` | Client coding, stress test summary, sensor groups, update decisions, which install to talk to. |
 | `Tests/PulseLauncherCoreTests` | The launcher's checks without root: an Apple-signed binary stands in for `pulsed`, with requirements it does or does not satisfy, corrupted copies, links, open directories. |
-| `Tests/smctlTests` | CLI output and options, `doctor`, install paths, the daemon auto-update rules. |
+| `Tests/pulseTests` | CLI output and options, `doctor`, install paths, the daemon auto-update rules. |
 | `App/Tests/PulseUITests` | Store, editor, automation, updates, notices, help document, on `SampleService`. |
 
 `make test` runs both packages. CI runs them on every pull request, on macOS runners without SMC access, so tests must never need real hardware.
@@ -237,7 +243,7 @@ Pulse is signed with a self-signed certificate, without an Apple Developer accou
 
 ### Add a CLI command
 
-Add a `ParsableCommand` in `Sources/smctl/PulseCommands.swift` (or a new `Pulse…Command.swift` file) and register it in its parent's `subcommands`. Support `--json` with `CLIJSON`. If it needs the daemon, call it through `DaemonClient` and wrap errors with `withDaemon`/`mapDaemonClient`. Test argument parsing and output in `Tests/smctlTests`.
+Add a `ParsableCommand` in a file of `Sources/pulse/` (a new `…Command.swift` file for a new top-level command) and register it in its parent's `subcommands`, the root one in `PulseCLI.swift`. Support `--json` with `CLIJSON`. If it needs the daemon, call it through `DaemonClient` and wrap errors with `withDaemon`/`mapDaemonClient`. Test argument parsing and output in `Tests/pulseTests`.
 
 ### Add a daemon method
 
@@ -262,18 +268,18 @@ Change the view and its model, add or update a case in `PulseSnapshots`, render 
 
 ### Rename the product or change an identifier
 
-Edit `Sources/ProductIdentity/ProductIdentity.swift` only. Changing the mach service or paths needs a reinstall of the daemon, and old paths go into `legacyLaunchDaemonPlistPaths` so `daemon uninstall` cleans them up.
+Edit `Sources/ProductIdentity/ProductIdentity.swift` only. Changing the mach service or paths needs a reinstall of the daemon, and old paths go into `legacyLaunchDaemonPlistPaths` so `service uninstall` cleans them up.
 
 ## Relationship with smctl
 
-Pulse started as a fork of [leaperone/smctl](https://github.com/leaperone/smctl) (version 0.2.4) and is now developed independently: it no longer merges smctl's `main`. Pulse's changes to smctl's own files (`Daemon.swift`, `SMCtl.swift`, `PolicyEngine.swift`…) are too deep for regular merges to be worth it.
+Pulse started as a fork of [leaperone/smctl](https://github.com/leaperone/smctl) (version 0.2.4) and is now developed independently: it no longer merges smctl's `main`. Pulse 2.0 removed smctl's alerts, display (DDC) control, Sentry reporting and its `sensors`, `power` and `debug` commands, renamed the modules and split the daemon, so regular merges are not worth it. What remains from smctl is the SMC layer, the curve engine and safety guard foundations, and battery control.
 
-- **Change smctl's files freely** when that gives the simplest code. Separate `Pulse*.swift` files are still a good home for new features, but no longer a rule.
+- **Change the inherited files freely** when that gives the simplest code. Separate `Pulse*.swift` files are still a good home for new features, but no longer a rule.
 - **Pick up smctl changes one at a time.** Now and then, look at what smctl has done since the last check and bring over what helps Pulse:
 
   ```console
-  $ git remote add smctl https://github.com/leaperone/smctl.git   # once
-  $ git fetch smctl && git log --oneline 7e05b90..smctl/main
+  $ git remote add upstream https://github.com/leaperone/smctl.git   # once
+  $ git fetch upstream && git log --oneline 7e05b90..upstream/main
   $ git cherry-pick <commit>      # or port it by hand
   ```
 
@@ -285,5 +291,4 @@ Pulse started as a fork of [leaperone/smctl](https://github.com/leaperone/smctl)
 
 - [docs/HELP.md](HELP.md): what each setting does, for users.
 - [docs/ROADMAP.md](ROADMAP.md) and [docs/PLAN.md](PLAN.md): technical choices, the step-by-step plan and its journal (in French).
-- [docs/smctl-README.md](smctl-README.md), [docs/design.md](design.md) and the `research-*.md` notes: smctl's own design and research (in Chinese).
-- [docs/field-notes-m4-mini.md](field-notes-m4-mini.md): measurements on a Mac mini M4 (in Chinese).
+- [docs/smctl/](smctl/README.md): smctl's original README, design, research and field notes (mostly in Chinese), kept for reference.

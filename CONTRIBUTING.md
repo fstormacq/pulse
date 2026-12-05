@@ -70,9 +70,9 @@ The [pull request template](.github/pull_request_template.md) lists these as che
 
 Unit tests never touch the SMC: they run on fakes (`SampleService` in the app, a fake SMC backend in the daemon tests). CI machines have no fans to drive. A change to fan control therefore needs a run on a real Mac:
 
-1. Build and install your version: `scripts/signing/make-identity.sh --dev` once (see [Signing](#signing)), then `make app`, open `dist/Pulse.app`, and **Install…** (or **Settings › Service › Restart** when its service already runs). For the CLI only: `swift build -c release && sudo .build/release/pulse daemon install`.
+1. Build and install your version: `scripts/signing/make-identity.sh --dev` once (see [Signing](#signing)), then `make app`, open `dist/Pulse.app`, and **Install…** (or **Settings › Service › Restart** when its service already runs). For the CLI only: `swift build -c release && sudo .build/release/pulse service install`.
 2. `pulse doctor --test-fans` checks that every fan obeys and hands them back.
-3. `pulse fan stress <profile>` (or **Stress Test…** in the app) heats the Mac under a curve and shows how the fans respond.
+3. `pulse stress <profile>` (or **Stress Test…** in the app) heats the Mac under a curve and shows how the fans respond.
 4. `scripts/hardware-campaign.sh` runs the full campaign (install, profiles, sleep, `kill -9`, safety guard, reboot…) and writes a report in `docs/campaign/`.
 5. `scripts/handback-check.sh` checks that the fans go back to macOS when the app quits or is killed, when the service is killed, and when it is uninstalled, and measures how long each takes.
 
@@ -132,9 +132,9 @@ Releases can't be built until this is done: the release preview fails with a mes
 
 - Swift 6 with strict concurrency, `swift-tools-version: 6.0`. Follow the style of the file you edit.
 - Explain **why** in comments, not what. Keep comments up to date when you change the code next to them.
-- Pulse started from [smctl](https://github.com/leaperone/smctl) but no longer merges it: change smctl's files when that gives the simplest code. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#relationship-with-smctl) explains how smctl changes are picked up.
+- Pulse started from [smctl](https://github.com/leaperone/smctl) but no longer merges it: change the inherited files when that gives the simplest code. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#relationship-with-smctl) explains how smctl changes are picked up.
 - Product names and paths (CLI name, daemon label, config path, URLs) live only in `Sources/ProductIdentity/ProductIdentity.swift`.
-- User-facing text is in English, short and concrete. The design notes in `docs/ROADMAP.md` and `docs/PLAN.md` are in French; the smctl research notes in `docs/` are in Chinese.
+- User-facing text is in English, short and concrete. The design notes in `docs/ROADMAP.md` and `docs/PLAN.md` are in French; smctl's original notes in `docs/smctl/` are in Chinese.
 
 ## Reporting bugs
 
