@@ -13,7 +13,7 @@ final class AppServiceCommandTests: XCTestCase {
     }
 
     func testTheAppPlistRunsTheLauncherOnItsOwnMachService() throws {
-        let values = try plist(DaemonInstall.appServicePlist())
+        let values = try plist(ServiceInstall.appServicePlist())
         XCTAssertEqual(values["Label"] as? String, ProductIdentity.appServiceLabel)
         XCTAssertEqual(values["BundleProgram"] as? String, "Contents/MacOS/\(ProductIdentity.launcherName)")
         XCTAssertEqual(values["ProgramArguments"] as? [String], [ProductIdentity.launcherName, ProductIdentity.appServiceArgument])
@@ -21,33 +21,33 @@ final class AppServiceCommandTests: XCTestCase {
         XCTAssertEqual(values["AssociatedBundleIdentifiers"] as? [String], [ProductIdentity.appBundleIdentifier])
         XCTAssertEqual(values["KeepAlive"] as? Bool, true)
         XCTAssertEqual(values["RunAtLoad"] as? Bool, true)
-        XCTAssertEqual(values["ThrottleInterval"] as? Int, DaemonInstall.throttleInterval)
+        XCTAssertEqual(values["ThrottleInterval"] as? Int, ServiceInstall.throttleInterval)
         XCTAssertNil(values["Program"], "BundleProgram only: SMAppService resolves it inside the app")
     }
 
     func testTheTwoPlistsNeverClaimTheSameName() throws {
-        let classic = try plist(DaemonInstall.plist())
-        let app = try plist(DaemonInstall.appServicePlist())
+        let classic = try plist(ServiceInstall.plist())
+        let app = try plist(ServiceInstall.appServicePlist())
         XCTAssertNotEqual(classic["Label"] as? String, app["Label"] as? String)
         XCTAssertTrue(Set((classic["MachServices"] as? [String: Bool] ?? [:]).keys)
             .isDisjoint(with: (app["MachServices"] as? [String: Bool] ?? [:]).keys))
     }
 
     func testDaemonInstallRefusesWhileTheAppServiceIsLoaded() {
-        XCTAssertNil(DaemonInstall.refusal(DaemonInstallations(classicInstalled: false, appServiceLoaded: false)))
-        XCTAssertNil(DaemonInstall.refusal(DaemonInstallations(classicInstalled: true, appServiceLoaded: false)), "reinstalling the classic one is fine")
-        let refusal = DaemonInstall.refusal(DaemonInstallations(classicInstalled: false, appServiceLoaded: true))
+        XCTAssertNil(ServiceInstall.refusal(DaemonInstallations(classicInstalled: false, appServiceLoaded: false)))
+        XCTAssertNil(ServiceInstall.refusal(DaemonInstallations(classicInstalled: true, appServiceLoaded: false)), "reinstalling the classic one is fine")
+        let refusal = ServiceInstall.refusal(DaemonInstallations(classicInstalled: false, appServiceLoaded: true))
         XCTAssertNotNil(refusal)
         XCTAssertTrue(refusal?.contains("Settings › Service") == true)
     }
 
     func testDaemonStatusSaysWhoInstalledIt() {
         let none = DaemonInstallations(classicInstalled: false, appServiceLoaded: false)
-        XCTAssertEqual(DaemonStatus.installedBy(nil, installs: none), "pulse daemon install", "a daemon before 1.3 is classic")
-        XCTAssertEqual(DaemonStatus.installedBy(DaemonServiceDTO(kind: .app, appBundlePath: "/Applications/Pulse.app"), installs: none),
+        XCTAssertEqual(ServiceStatus.installedBy(nil, installs: none), "pulse daemon install", "a daemon before 1.3 is classic")
+        XCTAssertEqual(ServiceStatus.installedBy(DaemonServiceDTO(kind: .app, appBundlePath: "/Applications/Pulse.app"), installs: none),
                        "Pulse.app (System Settings › Login Items), from /Applications/Pulse.app")
         let both = DaemonInstallations(classicInstalled: true, appServiceLoaded: true)
-        XCTAssertTrue(DaemonStatus.installedBy(DaemonServiceDTO(kind: .app), installs: both).contains("removed when the service restarts"))
+        XCTAssertTrue(ServiceStatus.installedBy(DaemonServiceDTO(kind: .app), installs: both).contains("removed when the service restarts"))
     }
 
     func testTheSigningScriptsUseTheSameNamesAsTheCode() throws {

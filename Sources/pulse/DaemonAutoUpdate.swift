@@ -4,7 +4,7 @@ import PulseClient
 import PulseProtocol
 
 /// After `brew upgrade fstormacq/tap/pulse-cli`, the running daemon is still the old release:
-/// `pulse daemon install` copies `pulsed` into a root-owned location that no
+/// `pulse service install` copies `pulsed` into a root-owned location that no
 /// upgrade touches. The first command that notices replaces it with the copy next
 /// to this CLI, through sudo, then goes on.
 enum DaemonAutoUpdate {
@@ -12,13 +12,13 @@ enum DaemonAutoUpdate {
     static let disableVariable = "\(ProductIdentity.environmentPrefix)_NO_DAEMON_UPDATE"
 
     /// Only in an interactive terminal (sudo may ask for a password), never for
-    /// machine-readable output, and never from the `daemon` commands themselves.
+    /// machine-readable output, and never from the `service` commands themselves.
     static func shouldUpdate(arguments: [String], stdinIsTerminal: Bool, stderrIsTerminal: Bool,
                              environment: [String: String]) -> Bool {
         guard stdinIsTerminal, stderrIsTerminal else { return false }
         guard environment[disableVariable] != "1" else { return false }
         guard !arguments.contains("--json") else { return false }
-        if arguments.first(where: { !$0.hasPrefix("-") }) == "daemon" { return false }
+        if arguments.first(where: { !$0.hasPrefix("-") }) == "service" { return false }
         return true
     }
 
@@ -40,7 +40,7 @@ enum DaemonAutoUpdate {
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: asRoot ? cli : "/usr/bin/sudo")
-        process.arguments = (asRoot ? [] : [cli]) + ["daemon", "install"]
+        process.arguments = (asRoot ? [] : [cli]) + ["service", "install"]
         // Keep this command's own output clean: the install's messages go to stderr.
         process.standardOutput = FileHandle.standardError
         do {

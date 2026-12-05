@@ -14,7 +14,16 @@ import PulseProtocol
 struct Doctor: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "doctor",
-        abstract: "Diagnose this Mac: hardware, SMC keys, daemon, conflicts. Paste the output into a bug report."
+        abstract: "Check this Mac and the service. Paste the output into a bug report.",
+        discussion: """
+        Reads hardware, fans, the service and other fan controllers. Nothing is written
+        unless you add --test-fans.
+
+        Examples:
+          \(ProductIdentity.cliName) doctor
+          \(ProductIdentity.cliName) doctor --test-fans
+          \(ProductIdentity.cliName) doctor --keys
+        """
     )
 
     @Flag(name: .long, help: "Print machine-readable JSON.")
@@ -22,6 +31,13 @@ struct Doctor: ParsableCommand {
 
     @Flag(name: .long, help: "Briefly drive every fan to 40% and check it follows, then restore the previous profile.")
     var testFans = false
+
+    @Flag(name: .long, help: "Also list every SMC key with its type and value (read only; long).")
+    var keys = false
+
+    func validate() throws {
+        if keys, json { throw ValidationError("--keys prints a long text list; drop --json.") }
+    }
 
     func run() throws {
         let client = DaemonClient()
@@ -34,6 +50,12 @@ struct Doctor: ParsableCommand {
             print(try CLIJSON.encodeString(report))
         } else {
             print(report.humanDescription, terminator: "")
+        }
+        if keys {
+            let connection: SMCConnection
+            do { connection = try SMCConnection() } catch { throw ValidationError("Cannot open the SMC: \(error).") }
+            print("\nSMC keys")
+            for line in try SMCKeyListing.lines(backend: connection) { print(line) }
         }
     }
 }
@@ -390,7 +412,7 @@ enum FanWriteTest {
             restored = previous
             log("Restored profile \(previous).")
         } catch {
-            failure = (failure.map { $0 + "; " } ?? "") + "could not restore \(previous): \(error) — run `\(ProductIdentity.cliName) fan profile \(previous)`"
+            failure = (failure.map { $0 + "; " } ?? "") + "could not restore \(previous): \(error) — run `\(ProductIdentity.cliName) profile \(previous)`"
         }
         return Result(fans: results, restoredProfile: restored, error: failure)
     }
@@ -432,4 +454,45 @@ extension DoctorReport {
     }
 
     private var testFansRan: Bool { fanTest != nil }
+}
+
+// MARK: - SMC keys (read only)
+
+/// What `doctor --keys` needs from the SMC: key names and reads, never writes.
+protocol SMCKeyBackend: SMCBackend {
+    func enumerateKeys(limit: Int?) throws -> [String]
+}
+
+extension SMCConnection: SMCKeyBackend {}
+
+enum SMCKeyListing {
+    /// One line per key: `KEY  type  size  value`, the value decoded when the type is known, else the raw bytes.
+    static func lines(backend: SMCKeyBackend) throws -> [String] {
+        try backend.enumerateKeys(limit: nil).map { line(key: $0, backend: backend) }
+    }
+
+    static func line(key: String, backend: SMCBackend) -> String {
+        guard let value = try? backend.readValue(key) else {
+            let info = try? backend.readKeyInfo(key)
+            return format(key: key, type: info?.dataTypeString ?? "?", size: info.map { Int($0.dataSize) }, value: "unreadable")
+        }
+        let hex = value.bytes.map { String(format: "%02x", $0) }.joined(separator: " ")
+        let text: String
+        switch value.decoded {
+        case .number(let number)?: text = "\(number.rounded(toPlaces: 3)) (\(hex))"
+        case .unsigned(let number)?: text = "\(number) (\(hex))"
+        default: text = hex.isEmpty ? "-" : hex
+        }
+        return format(key: key, type: value.info.dataTypeString, size: Int(value.info.dataSize), value: text)
+    }
+
+    private static func format(key: String, type: String, size: Int?, value: String) -> String {
+        "\(pad(key, 6))\(pad(type.trimmingCharacters(in: .whitespaces), 6))\(pad(size.map(String.init) ?? "?", 4))\(value)"
+    }
+}
+
+private extension Double {
+    func rounded(toPlaces places: Int) -> String {
+        String(format: "%.\(places)f", self)
+    }
 }

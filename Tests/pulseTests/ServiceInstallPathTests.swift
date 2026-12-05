@@ -3,7 +3,7 @@ import Darwin
 import ProductIdentity
 @testable import pulse
 
-final class DaemonInstallPathTests: XCTestCase {
+final class ServiceInstallPathTests: XCTestCase {
     func testInstalledHelperIsAnIndependentRegularFile() throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
         let manager = FileManager.default
@@ -20,7 +20,7 @@ final class DaemonInstallPathTests: XCTestCase {
         XCTAssertEqual(acl_get_entry(sourceACL, ACL_FIRST_ENTRY.rawValue, &sourceEntry), 0)
         try manager.createSymbolicLink(at: link, withDestinationURL: source)
 
-        try DaemonInstall.installHelper(from: link, to: destination)
+        try ServiceInstall.installHelper(from: link, to: destination)
         try Data("replaced source".utf8).write(to: source)
 
         XCTAssertEqual(try String(contentsOf: destination, encoding: .utf8), "original helper")
@@ -37,7 +37,7 @@ final class DaemonInstallPathTests: XCTestCase {
             XCTAssertEqual(errno, ENOENT)
         }
 
-        try DaemonInstall.installHelper(from: link, to: destination)
+        try ServiceInstall.installHelper(from: link, to: destination)
         XCTAssertEqual(try String(contentsOf: destination, encoding: .utf8), "replaced source")
     }
 
@@ -51,14 +51,14 @@ final class DaemonInstallPathTests: XCTestCase {
         let writable = root.appendingPathComponent("writable")
         try manager.createDirectory(at: writable, withIntermediateDirectories: false)
         try manager.setAttributes([.posixPermissions: 0o777], ofItemAtPath: writable.path)
-        XCTAssertThrowsError(try DaemonInstall.installHelper(from: source, to: writable.appendingPathComponent("helper")))
+        XCTAssertThrowsError(try ServiceInstall.installHelper(from: source, to: writable.appendingPathComponent("helper")))
         let link = root.appendingPathComponent("link")
         try manager.createSymbolicLink(at: link, withDestinationURL: root)
-        XCTAssertThrowsError(try DaemonInstall.installHelper(from: source, to: link.appendingPathComponent("helper")))
+        XCTAssertThrowsError(try ServiceInstall.installHelper(from: source, to: link.appendingPathComponent("helper")))
         let aclDirectory = root.appendingPathComponent("acl-directory")
         try manager.createDirectory(at: aclDirectory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o755])
         try addACL("everyone allow add_file,delete_child", to: aclDirectory)
-        XCTAssertThrowsError(try DaemonInstall.installHelper(from: source, to: aclDirectory.appendingPathComponent("helper")))
+        XCTAssertThrowsError(try ServiceInstall.installHelper(from: source, to: aclDirectory.appendingPathComponent("helper")))
         XCTAssertFalse(manager.fileExists(atPath: writable.appendingPathComponent("helper").path))
     }
 
@@ -72,7 +72,7 @@ final class DaemonInstallPathTests: XCTestCase {
     }
 
     func testLaunchDaemonExecutesTheProtectedCopy() throws {
-        let data = Data(try DaemonInstall.plist().utf8)
+        let data = Data(try ServiceInstall.plist().utf8)
         let plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
         XCTAssertEqual(plist["ProgramArguments"] as? [String], [ProductIdentity.installedHelperPath])
         XCTAssertEqual(plist["KeepAlive"] as? Bool, true)

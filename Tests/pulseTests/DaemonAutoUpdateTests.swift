@@ -8,7 +8,7 @@ final class DaemonAutoUpdateTests: XCTestCase {
 
     func testUpdatesFromAnInteractiveCommand() {
         XCTAssertTrue(should(["status"]))
-        XCTAssertTrue(should(["fan", "profile", "balanced"]))
+        XCTAssertTrue(should(["profile", "balanced"]))
     }
 
     func testNeverWithoutATerminal() {
@@ -18,8 +18,8 @@ final class DaemonAutoUpdateTests: XCTestCase {
 
     func testNeverForScriptsOrDaemonCommands() {
         XCTAssertFalse(should(["status", "--json"]))
-        XCTAssertFalse(should(["daemon", "uninstall"]))
-        XCTAssertFalse(should(["daemon", "status"]))
+        XCTAssertFalse(should(["service", "uninstall"]))
+        XCTAssertFalse(should(["service", "status"]))
         XCTAssertFalse(should(["status"], env: ["PULSE_NO_DAEMON_UPDATE": "1"]))
     }
 }
