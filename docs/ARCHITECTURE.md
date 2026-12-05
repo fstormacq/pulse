@@ -243,7 +243,7 @@ Pulse is signed with a self-signed certificate, without an Apple Developer accou
 
 ### Add a CLI command
 
-Add a `ParsableCommand` in a file of `Sources/pulse/` (a new `…Command.swift` file for a new top-level command) and register it in its parent's `subcommands`, the root one in `PulseCLI.swift`. Support `--json` with `CLIJSON`. If it needs the daemon, call it through `DaemonClient` and wrap errors with `withDaemon`/`mapDaemonClient`. Test argument parsing and output in `Tests/pulseTests`.
+Add a `ParsableCommand` in a file of `Sources/pulse/` (a new `…Command.swift` file for a new top-level command) and register it in its parent's `subcommands`, the root one in `PulseCLI.swift`. Support `--json` with `CLIJSON`. If it needs the daemon, call it through `DaemonClient` and wrap the call in `withDaemon`. Test argument parsing and output in `Tests/pulseTests`.
 
 ### Add a daemon method
 
@@ -274,7 +274,7 @@ Edit `Sources/ProductIdentity/ProductIdentity.swift` only. Changing the mach ser
 
 Pulse started as a fork of [leaperone/smctl](https://github.com/leaperone/smctl) (version 0.2.4) and is now developed independently: it no longer merges smctl's `main`. Pulse 2.0 removed smctl's alerts, display (DDC) control, Sentry reporting and its `sensors`, `power` and `debug` commands, renamed the modules and split the daemon, so regular merges are not worth it. What remains from smctl is the SMC layer, the curve engine and safety guard foundations, and battery control.
 
-- **Change the inherited files freely** when that gives the simplest code. Separate `Pulse*.swift` files are still a good home for new features, but no longer a rule.
+- **Change the inherited files freely** when that gives the simplest code. Put a new feature in the file of its subsystem, or in a new file when it stands on its own.
 - **Pick up smctl changes one at a time.** Now and then, look at what smctl has done since the last check and bring over what helps Pulse:
 
   ```console
