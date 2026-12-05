@@ -52,14 +52,6 @@ let package = Package(
             ]
         ),
         .target(
-            name: "DisplayDDC",
-            linkerSettings: [
-                .linkedFramework("IOKit"),
-                .linkedFramework("CoreGraphics"),
-                .linkedFramework("CoreDisplay")
-            ]
-        ),
-        .target(
             name: "SMCtlDaemonCore",
             dependencies: [
                 "ProductIdentity",
@@ -87,7 +79,6 @@ let package = Package(
                 "PolicyEngine",
                 "SMCtlProtocol",
                 "SMCtlClient",
-                "DisplayDDC",
                 .product(name: "ArgumentParser", package: "swift-argument-parser")
             ]
         ),
@@ -117,7 +108,7 @@ let package = Package(
         ),
         .testTarget(
             name: "smctlTests",
-            dependencies: ["ProductIdentity", "smctl", "DisplayDDC"]
+            dependencies: ["ProductIdentity", "smctl"]
         )
     ]
 )
