@@ -18,16 +18,26 @@ struct ServiceCommand: ParsableCommand {
 struct ServiceRestart: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "restart",
-        abstract: "Restart the service and reload its configuration (needs sudo).",
-        discussion: "Example: sudo \(ProductIdentity.cliName) service restart"
+        abstract: "Restart the service and reload its configuration.",
+        discussion: """
+        Pulse.app's service restarts without a password. A service installed with
+        'sudo \(ProductIdentity.cliName) service install' needs sudo.
+
+        Example: \(ProductIdentity.cliName) service restart
+        """
     )
 
     func run() throws {
-        guard geteuid() == 0 else {
-            throw ValidationError("Run it as root: sudo \(ProductIdentity.cliName) service restart")
-        }
         let kind = DaemonInstallations.detect().active ?? .classic
-        try runProcess("/bin/launchctl", ["kickstart", "-k", "system/\(kind.machServiceName)"])
+        if kind == .app, geteuid() != 0 {
+            // The service exits once it has replied; launchd starts it again.
+            try withDaemon { try DaemonClient().restartService() }
+        } else {
+            guard geteuid() == 0 else {
+                throw ValidationError("Run it as root: sudo \(ProductIdentity.cliName) service restart")
+            }
+            try runProcess("/bin/launchctl", ["kickstart", "-k", "system/\(kind.machServiceName)"])
+        }
         print("\(ProductIdentity.daemonName) restarted.")
     }
 }
