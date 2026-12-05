@@ -82,7 +82,7 @@ extension SmctlDaemon {
             return
         }
         lastSampledTick = now
-        tickFanAndAlertsLocked()
+        tickLocked()
     }
 
     /// The last snapshot, re-read when stale. While ticks sample, a snapshot up

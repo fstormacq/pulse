@@ -122,12 +122,8 @@ final class PulseFanCurveTests: XCTestCase {
         [battery]
         limit = "70-80"
 
-        [[alert]]
-        name = "hot"
-        on = "temp"
-        sensor = "any"
-        above = 90
-        action = "log"
+        [update]
+        check = false
         """.write(toFile: configPath, atomically: true, encoding: .utf8)
         let daemon = makeDaemon().daemon
         try daemon.upsertFanCurve(linearSpec(name: "work", max: 50), activate: false)
@@ -137,7 +133,7 @@ final class PulseFanCurveTests: XCTestCase {
         XCTAssertEqual(reloaded.config.fan.curves.filter { $0.name == "work" }.count, 1)
         XCTAssertEqual(try reloaded.fanCurveSpecLocked(named: "work").shape?.maximumFraction, 0.8)
         XCTAssertEqual(reloaded.config.battery.limit, "70-80")
-        XCTAssertEqual(reloaded.config.alerts.map(\.name), ["hot"])
+        XCTAssertFalse(reloaded.config.update.check)
     }
 
     // MARK: Validation
@@ -541,9 +537,9 @@ final class PulseFanCurveTests: XCTestCase {
     func testAutoProfileTicksSkipSensorReadsAndTelemetryReadsOnDemand() throws {
         let (backend, daemon) = makeDaemon(celsius: 55)
         backend.reads = []
-        daemon.tickFanAndAlertsLocked()
-        daemon.tickFanAndAlertsLocked()
-        XCTAssertFalse(backend.reads.contains("Tp01"), "auto, no alerts: nothing needs per-second temperatures")
+        daemon.tickLocked()
+        daemon.tickLocked()
+        XCTAssertFalse(backend.reads.contains("Tp01"), "auto: nothing needs per-second temperatures")
 
         XCTAssertEqual(daemon.telemetry().temperatures.first?.celsius ?? -1, 55, accuracy: 0.01, "telemetry reads on demand")
         backend.reads = []
@@ -552,7 +548,7 @@ final class PulseFanCurveTests: XCTestCase {
 
         try daemon.upsertFanCurve(linearSpec(name: "test"), activate: true)
         backend.reads = []
-        daemon.tickFanAndAlertsLocked()
+        daemon.tickLocked()
         XCTAssertTrue(backend.reads.contains("Tp01"), "curves and the safety guard read every tick")
     }
 
@@ -641,7 +637,7 @@ final class PulseFanCurveTests: XCTestCase {
         let (backend, daemon) = makeDaemon(celsius: 55, sensors: ["PDTR": 12])
         try daemon.upsertFanCurve(linearSpec(name: "test"), activate: true)
         backend.reads = []
-        daemon.tickFanAndAlertsLocked()
+        daemon.tickLocked()
         XCTAssertFalse(backend.reads.contains("PDTR"))
         XCTAssertEqual(daemon.telemetry().power.first?.value ?? -1, 12, accuracy: 0.01)
     }

@@ -69,7 +69,7 @@ struct SMCtl: ParsableCommand {
         commandName: ProductIdentity.cliName,
         abstract: "Mac hardware control utility.",
         version: SMCtlProtocolInfo.version,
-        subcommands: [Status.self, Doctor.self, Sensors.self, Fan.self, Battery.self, Power.self, Display.self, Alert.self, Daemon.self, Debug.self]
+        subcommands: [Status.self, Doctor.self, Sensors.self, Fan.self, Battery.self, Power.self, Daemon.self, Debug.self]
     )
 
     static func main() {
@@ -647,139 +647,6 @@ private func watts(_ value: Double?) -> String {
         return "unavailable"
     }
     return "\(String(format: "%.2f", value)) W"
-}
-
-struct Alert: ParsableCommand {
-    static let configuration = CommandConfiguration(
-        commandName: "alert",
-        abstract: "Inspect and test temperature/event alerts (configured in \(ProductIdentity.configPath)).",
-        subcommands: [AlertList.self, AlertStatus.self, AlertTest.self],
-        defaultSubcommand: AlertStatus.self
-    )
-}
-
-struct AlertList: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "list", abstract: "Show configured alert rules and read-safe action summaries.")
-
-    @Flag(name: .long, help: "Print machine-readable JSON.")
-    var json = false
-
-    func run() throws {
-        let status: AlertStatusDTO = try mapDaemonClient { try DaemonClient().getAlertStatus() }
-        let definitions = status.definitions ?? []
-        if json {
-            print(try CLIJSON.encodeString(definitions))
-            return
-        }
-        printAlertDefinitions(definitions)
-    }
-}
-
-struct AlertStatus: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "status", abstract: "Per-rule state (armed/pending/cooling/firing) and recent events.")
-
-    @Flag(name: .long, help: "Print machine-readable JSON.")
-    var json = false
-
-    func run() throws {
-        let status: AlertStatusDTO = try mapDaemonClient { try DaemonClient().getAlertStatus() }
-        if json {
-            print(try CLIJSON.encodeString(status))
-            return
-        }
-        printAlertStatus(status)
-    }
-}
-
-struct AlertTest: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "test", abstract: "Fire a configured alert's action immediately, to verify it works.")
-
-    @Argument(help: "Name of the alert rule to test.")
-    var name: String
-
-    func run() throws {
-        try mapDaemonClient { try DaemonClient().testAlert(name: name) }
-        print("Fired action for alert '\(name)'. Check your webhook/command (or `log show --predicate 'subsystem == \"\(ProductIdentity.logSubsystem)\"'`).")
-    }
-}
-
-private func printAlertStatus(_ status: AlertStatusDTO) {
-    print("Alerts")
-    if status.rules.isEmpty {
-        if status.definitions?.isEmpty == false {
-            print("  No valid alert rules. Run `\(ProductIdentity.cliName) alert list` to inspect config problems.")
-        } else {
-            print("  No alert rules configured. Add [[alert]] tables to \(ProductIdentity.configPath).")
-        }
-    } else {
-        for rule in status.rules {
-            let fired = rule.lastFired.map { " last fired \(CLIFormatters.iso8601.string(from: $0))" } ?? ""
-            print("  \(rule.name): \(rule.status)\(fired)")
-        }
-    }
-    if !status.recent.isEmpty {
-        print("")
-        print("Recent events")
-        for event in status.recent.suffix(10) {
-            let when = CLIFormatters.iso8601.string(from: event.timestamp)
-            print("  \(when)  \(event.ruleName) \(event.kind): \(event.reason)")
-        }
-    }
-}
-
-private func printAlertDefinitions(_ definitions: [AlertRuleDefinitionDTO]) {
-    print("Alert rules")
-    guard !definitions.isEmpty else {
-        print("  No alert rules configured. Add [[alert]] tables to \(ProductIdentity.configPath).")
-        return
-    }
-
-    for definition in definitions {
-        let name = definition.name.isEmpty ? "<unnamed>" : definition.name
-        if definition.valid {
-            print("  \(name): \(alertTriggerDescription(definition)); action \(alertActionDescription(definition))")
-        } else {
-            print("  \(name): invalid - \(definition.problem ?? "unknown problem")")
-        }
-        for warning in definition.warnings {
-            print("    warning: \(warning)")
-        }
-    }
-}
-
-private func alertTriggerDescription(_ definition: AlertRuleDefinitionDTO) -> String {
-    var parts = [definition.on]
-    if let sensor = definition.sensor, !sensor.isEmpty {
-        parts.append("sensor \(sensor)")
-    }
-    if let above = definition.above {
-        parts.append("above \(formatNumber(above))C")
-    }
-    if let forSeconds = definition.forSeconds {
-        parts.append("for \(formatSeconds(forSeconds))")
-    }
-    if let cooldown = definition.cooldown {
-        parts.append("cooldown \(formatSeconds(cooldown))")
-    }
-    if definition.resolve {
-        parts.append("resolve")
-    }
-    return parts.joined(separator: ", ")
-}
-
-private func alertActionDescription(_ definition: AlertRuleDefinitionDTO) -> String {
-    if let target = definition.actionTarget, !target.isEmpty {
-        return "\(definition.action) \(target)"
-    }
-    return definition.action
-}
-
-private func formatSeconds(_ value: Double) -> String {
-    "\(formatNumber(value))s"
-}
-
-private func formatNumber(_ value: Double) -> String {
-    value.rounded() == value ? String(Int(value)) : String(format: "%.1f", value)
 }
 
 struct Daemon: ParsableCommand {

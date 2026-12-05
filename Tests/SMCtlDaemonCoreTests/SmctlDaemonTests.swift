@@ -194,7 +194,7 @@ final class SmctlDaemonTests: XCTestCase {
         XCTAssertThrowsError(try daemon.setAdapterEnabled(false, dischargeTarget: 40, owner: UUID()))
 
         backend.failingWriteKeys = []
-        daemon.tickFanAndAlertsLocked()
+        daemon.tickLocked()
         XCTAssertEqual(backend.values["CHIE"], [0])
         try daemon.setAdapterEnabled(false, dischargeTarget: 40, owner: UUID())
         XCTAssertEqual(backend.values["CHIE"], [1])
@@ -206,7 +206,7 @@ final class SmctlDaemonTests: XCTestCase {
         let secondOwner = UUID()
         try daemon.setAdapterEnabled(false, dischargeTarget: 40, owner: firstOwner)
         backend.values["BUIC"] = [40]
-        daemon.tickFanAndAlertsLocked()
+        daemon.tickLocked()
         XCTAssertEqual(backend.values["CHIE"], [0])
 
         try daemon.setAdapterEnabled(false, dischargeTarget: 30, owner: secondOwner)
@@ -227,7 +227,7 @@ final class SmctlDaemonTests: XCTestCase {
 
         try daemon.setAdapterEnabled(false, dischargeTarget: 40, owner: UUID())
         backend.values.removeValue(forKey: "BUIC")
-        daemon.tickFanAndAlertsLocked()
+        daemon.tickLocked()
         XCTAssertEqual(backend.values["CHIE"], [0])
     }
 
@@ -355,32 +355,6 @@ final class SmctlDaemonTests: XCTestCase {
         XCTAssertFalse(stopped.config.battery.force_discharge, "disabled charge limiting cannot keep force-discharge armed")
     }
 
-    func testAlertConfigDecodesFromToml() throws {
-        try """
-        [battery]
-        limit = "80"
-
-        [[alert]]
-        name = "cpu-hot"
-        on = "temp"
-        sensor = "Tp09"
-        above = 85.0
-        for = 30.0
-        cooldown = 300.0
-        resolve = true
-        action = "webhook"
-        url = "http://gotify.lan/message"
-        """.write(toFile: configPath, atomically: true, encoding: .utf8)
-
-        let daemon = makeDaemon(backend: RecordingBackend(), capabilities: .oneFan)
-        XCTAssertEqual(daemon.config.alerts.count, 1)
-        let alert = daemon.config.alerts.first
-        XCTAssertEqual(alert?.name, "cpu-hot")
-        XCTAssertEqual(alert?.above, 85)
-        XCTAssertEqual(alert?.forSeconds, 30)
-        XCTAssertEqual(alert?.rule?.trigger.kind, .temp)
-    }
-
     /// Configs written by Pulse 1.x carry a `[sentry]` section: it is ignored,
     /// never a parse error, and dropped at the next save.
     func testLegacySentrySectionIsIgnored() throws {
@@ -403,7 +377,9 @@ final class SmctlDaemonTests: XCTestCase {
         XCTAssertFalse(text.contains("[sentry]"))
     }
 
-    func testWriteConfigPreservesAlerts() throws {
+    /// Configs written by Pulse 1.x may carry smctl's `[[alert]]` tables: they are
+    /// ignored, never a parse error, and dropped at the next save.
+    func testLegacyAlertTablesAreIgnored() throws {
         try """
         [battery]
         limit = "80"
@@ -417,97 +393,13 @@ final class SmctlDaemonTests: XCTestCase {
         command = ["/usr/local/bin/notify.sh", "{name}", "{value}"]
         """.write(toFile: configPath, atomically: true, encoding: .utf8)
 
-        // A battery write rewrites the whole config file; the alert must survive.
         let daemon = makeDaemon(backend: RecordingBackend(), capabilities: .oneFan)
-        XCTAssertEqual(daemon.config.alerts.count, 1)
+        XCTAssertNil(daemon.configError)
+        XCTAssertEqual(daemon.config.battery.limit, "80")
         try daemon.setChargeLimit("70-80")
-
-        let reloaded = makeDaemon(backend: RecordingBackend(), capabilities: .oneFan)
-        XCTAssertEqual(reloaded.config.alerts.count, 1, "writeConfig must round-trip [[alert]] tables")
-        XCTAssertEqual(reloaded.config.alerts.first?.command, ["/usr/local/bin/notify.sh", "{name}", "{value}"])
-        XCTAssertEqual(reloaded.config.alerts.first?.resolvedAction, .exec(["/usr/local/bin/notify.sh", "{name}", "{value}"]))
-    }
-
-    func testAlertStatusIncludesDefinitionsAndInvalidRules() throws {
-        try """
-        [[alert]]
-        name = "cpu-hot"
-        on = "temp"
-        sensor = "Tp09"
-        above = 85.0
-        for = 30.0
-        cooldown = 300.0
-        resolve = true
-        action = "webhook"
-        url = "https://gotify.lan/message?token=secret"
-
-        [[alert]]
-        name = "broken"
-        on = "temp"
-        action = "exec"
-        command = ["/usr/local/bin/notify.sh", "secret-token"]
-        """.write(toFile: configPath, atomically: true, encoding: .utf8)
-
-        let daemon = makeDaemon(backend: RecordingBackend(), capabilities: .oneFan)
-        let status = daemon.alertStatus()
-
-        XCTAssertEqual(status.rules.map(\.name), ["cpu-hot"], "only valid rules should enter the alert engine")
-        XCTAssertEqual(status.definitions?.count, 2)
-        let valid = status.definitions?.first { $0.name == "cpu-hot" }
-        XCTAssertEqual(valid?.valid, true)
-        XCTAssertEqual(valid?.action, "webhook")
-        XCTAssertEqual(valid?.actionTarget, "https://gotify.lan/message")
-        XCTAssertFalse(valid?.actionTarget?.contains("secret") ?? true, "status must not leak webhook query tokens")
-
-        let broken = status.definitions?.first { $0.name == "broken" }
-        XCTAssertEqual(broken?.valid, false)
-        XCTAssertEqual(broken?.problem, "temp trigger requires 'above'")
-        XCTAssertEqual(broken?.actionTarget, "/usr/local/bin/notify.sh (+1 args)")
-        XCTAssertFalse(broken?.actionTarget?.contains("secret") ?? true, "status must not leak exec argv secrets")
-    }
-
-    // MARK: - Alert write-error signal
-
-    func testWriteErrorAlertIgnoresGeneralDaemonError() {
-        let daemon = makeDaemon(backend: RecordingBackend(), capabilities: .oneFan)
-        daemon.config.alerts = [AlertConfig(name: "writes", on: "write-error", cooldown: 0, action: "log")]
-        // A charge limit on a Mac without a readable battery is a general
-        // (non-write) daemon error.
-        daemon.config.battery.limit = "80"
-
-        daemon.evaluateLocked()
-        XCTAssertNotNil(daemon.daemonStatus().lastError, "test setup should create a general daemon error")
-
-        daemon.tickFanAndAlertsLocked()
-
-        XCTAssertTrue(daemon.alertStatus().recent.isEmpty, "write-error alerts must not fire from generic lastError")
-    }
-
-    func testWriteErrorAlertFiresForSMCWriteFailureAndClearsAfterSuccess() throws {
-        let backend = RecordingBackend()
-        backend.values["BUIC"] = [85]
-        backend.values["CH0B"] = [0]
-        backend.values["CH0C"] = [0]
-        backend.values["AC-W"] = [1]
-        backend.failingWriteKeys = ["CH0B"]
-        let daemon = makeDaemon(backend: backend, capabilities: .oneFanWithCharging)
-        daemon.config.alerts = [AlertConfig(name: "writes", on: "write-error", cooldown: 0, action: "log")]
-
-        try daemon.setChargeLimit("70-80")
-        XCTAssertNotNil(daemon.daemonStatus().lastError)
-
-        daemon.tickFanAndAlertsLocked()
-        var status = daemon.alertStatus()
-        XCTAssertEqual(status.recent.count, 1)
-        XCTAssertEqual(status.recent.first?.trigger, "write-error")
-        XCTAssertEqual(status.recent.first?.reason.contains("CH0B"), true)
-
-        backend.failingWriteKeys = []
-        try daemon.setChargingEnabled(true)
-        daemon.tickFanAndAlertsLocked()
-
-        status = daemon.alertStatus()
-        XCTAssertEqual(status.rules.first?.status, "armed")
+        let text = try String(contentsOfFile: configPath, encoding: .utf8)
+        XCTAssertFalse(text.contains("[[alert]]"))
+        XCTAssertNil(makeDaemon(backend: RecordingBackend(), capabilities: .oneFan).configError)
     }
 
     // MARK: - Config decoding tolerance (issue #9)
@@ -662,32 +554,6 @@ final class XPCAuthorizationTests: XCTestCase {
 
     func testUserIsAdminReturnsFalseForUnknownUID() {
         XCTAssertFalse(XPCService.userIsAdmin(54321))
-    }
-}
-
-final class AlertActionRunnerTests: XCTestCase {
-    func testExecRunsSubprocessWithSubstitutedArgv() throws {
-        let marker = NSTemporaryDirectory() + "smctl-alert-\(UUID().uuidString)"
-        defer { try? FileManager.default.removeItem(atPath: marker + "-cpu-hot") }
-
-        let runner = AlertActionRunner()
-        let event = AlertEvent(
-            ruleName: "cpu-hot",
-            kind: .fired,
-            triggerKind: .temp,
-            reason: "test",
-            value: 92,
-            timestamp: Date()
-        )
-        // Filename carries {name}; if substitution works the file lands at <marker>-cpu-hot.
-        runner.run(event: event, action: .exec(["/usr/bin/touch", "\(marker)-{name}"]))
-
-        let expected = marker + "-cpu-hot"
-        let deadline = Date().addingTimeInterval(5)
-        while !FileManager.default.fileExists(atPath: expected), Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.05)
-        }
-        XCTAssertTrue(FileManager.default.fileExists(atPath: expected), "exec action should run /usr/bin/touch with {name} substituted")
     }
 }
 

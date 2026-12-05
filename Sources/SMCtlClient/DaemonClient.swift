@@ -61,19 +61,6 @@ public final class DaemonClient {
         }
     }
 
-    public func getAlertStatus() throws -> AlertStatusDTO {
-        try call { proxy, reply in
-            proxy.getAlertStatus(withReply: reply)
-        }
-    }
-
-    public func testAlert(name: String) throws {
-        let data = try SMCtlProtocolCoding.encode(TestAlertRequestDTO(name: name))
-        let _: EmptyResponseDTO = try call { proxy, reply in
-            proxy.testAlert(data, withReply: reply)
-        }
-    }
-
     public func setChargeLimit(_ limit: String, forceDischarge: Bool = false) throws {
         let data = try SMCtlProtocolCoding.encode(SetChargeLimitRequestDTO(limit: limit, forceDischarge: forceDischarge))
         let _: EmptyResponseDTO = try call { proxy, reply in

@@ -74,6 +74,6 @@ public enum ProductIdentity {
     /// cask also called "pulse", which a bare `brew … --cask pulse` would pick.
     public static let homebrewCaskFullName = "\(homebrewTap)/\(homebrewCask)"
     public static let homebrewFormulaFullName = "\(homebrewTap)/\(homebrewFormula)"
-    /// Prefix of environment variables read by the daemon and passed to alert commands.
+    /// Prefix of environment variables read by the daemon.
     public static let environmentPrefix = "PULSE"
 }
