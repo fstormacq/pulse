@@ -156,7 +156,7 @@ In **Settings › Automation**, rules switch the profile for you: while an app o
 ### From Terminal or over SSH
 
 ```console
-$ pulse                                       # same as pulse status
+$ pulse                       # same as pulse status
 pulse · daemon 1.0.0 · profile balanced · every 2 s
 
 Temperatures
@@ -173,9 +173,9 @@ Memory
 
 Safety  ok · ceiling 100.0 °C (hot-spots 110.0 °C)
 
-$ pulse profile silent                    # switch profile
+$ pulse profile silent        # switch profile
 $ pulse curve set night --from balanced --start 75 --max 60% --activate
-$ pulse stress balanced night             # heat the Mac under each, compare
+$ pulse stress balanced night  # heat the Mac under each, compare
 ```
 
 Commands that show something accept `--json`. The [full list](#command-reference) is below.
@@ -258,7 +258,7 @@ Below the ramp, a curve with a 0 % floor can do one of three things, chosen per 
 > allow_below_minimum = true
 > ```
 >
-> then `sudo pulse service restart`. The temperature guard stays active in every mode.
+> then `pulse service restart`. The temperature guard stays active in every mode.
 
 </details>
 
