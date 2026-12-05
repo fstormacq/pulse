@@ -130,8 +130,8 @@ final class CLITreeTests: XCTestCase {
             lowerBound: 75, upperBound: 80, sleepPolicy: "x", message: nil, timeToEmptyMinutes: nil, timeToFullMinutes: 80
         )
         let text = report(thermal: thermal, battery: battery).humanDescription
-        XCTAssertTrue(text.contains("thermal pressure fair · CPU throttled to 80% · system 12.3 W"), text)
-        XCTAssertTrue(text.contains("72% · charging · limit 80 · 1h 20m to full"), text)
+        XCTAssertTrue(text.contains("12.3 W · thermal pressure fair · CPU throttled to 80%"), text)
+        XCTAssertTrue(text.contains("72%  charging · limit 80 · 1h 20m to full"), text)
     }
 
     func testStatusJSONGainsOnlyOptionalFields() throws {
@@ -269,5 +269,38 @@ final class CLITreeTests: XCTestCase {
         let lines = try SMCKeyListing.lines(backend: Broken())
         XCTAssertTrue(lines[0].hasSuffix("unreadable"), lines[0])
         XCTAssertThrowsError(try Doctor.parse(["--keys", "--json"]))
+    }
+
+    // MARK: status styling
+
+    func testPlainStatusHasNoEscapeCodes() {
+        XCTAssertFalse(report().humanDescription.contains("\u{1B}"))
+    }
+
+    func testColouredStatusKeepsTheSameTextAndColumns() {
+        let plain = report().lines(style: .plain)
+        let coloured = report().lines(style: StatusStyle(color: true, barWidth: 20))
+        let stripped = coloured.map { $0.replacingOccurrences(of: "\u{1B}\\[[0-9;]*m", with: "", options: .regularExpression) }
+        XCTAssertEqual(stripped, plain)
+        XCTAssertTrue(coloured.joined().contains("\u{1B}[32m"))
+    }
+
+    func testBarsFillAndClamp() {
+        let paint = Paint(enabled: false)
+        XCTAssertEqual(paint.bar(0.5, width: 10, level: .ok), "█████░░░░░")
+        XCTAssertEqual(paint.bar(2, width: 4, level: .ok), "████")
+        XCTAssertEqual(paint.bar(.nan, width: 4, level: .ok), "░░░░")
+    }
+
+    func testLevelsFollowTheCeiling() {
+        XCTAssertEqual(TemperatureLevel(celsius: 60, ceiling: 100), .ok)
+        XCTAssertEqual(TemperatureLevel(celsius: 75, ceiling: 100), .warm)
+        XCTAssertEqual(TemperatureLevel(celsius: 92, ceiling: 100), .hot)
+        XCTAssertEqual(StatusStyle.barWidth(columns: 40), 8)
+        XCTAssertEqual(StatusStyle.barWidth(columns: 200), 24)
+    }
+
+    func testNoColorTurnsColoursOff() {
+        XCTAssertFalse(StatusStyle.forTerminal(environment: ["NO_COLOR": "1"]).color)
     }
 }

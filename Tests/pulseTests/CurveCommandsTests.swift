@@ -149,12 +149,12 @@ final class CurveCommandsTests: XCTestCase {
         let lines = report.humanDescription.split(separator: "\n").map(String.init)
         let cpu = try? XCTUnwrap(lines.first { $0.hasPrefix("  CPU") })
         XCTAssertNotNil(cpu)
-        if let cpu, let avg = cpu.range(of: "avg 50.0 °C"), let max = cpu.range(of: "max 60.0 °C") {
+        if let cpu, let avg = cpu.range(of: " 50 °C"), let max = cpu.range(of: "max 60 °C") {
             XCTAssertLessThan(avg.lowerBound, max.lowerBound, cpu)
         } else {
             XCTFail("CPU line: \(String(describing: cpu))")
         }
-        XCTAssertTrue(lines.contains { $0.hasPrefix("  GPU") && $0.contains("sensors off") }, report.humanDescription)
+        XCTAssertTrue(lines.contains { $0.hasPrefix("  GPU") && $0.contains(" off ") }, report.humanDescription)
     }
 
     func testAtZeroOptionAndPreview() throws {
@@ -181,8 +181,8 @@ final class CurveCommandsTests: XCTestCase {
             temperatures: [], fans: [], curve: [], power: [], safety: nil, conflicts: [], memory: .sample
         )
         let text = report.humanDescription
-        XCTAssertTrue(text.contains("Used    11.5 / 16.0 GB (72%) · app 4.5 · wired 2.0 · compressed 5.0 · pressure normal"), text)
-        XCTAssertTrue(text.contains("Swap    0.3 / 1.0 GB"), text)
+        XCTAssertTrue(text.contains("72%  11.5 / 16.0 GB · pressure normal"), text)
+        XCTAssertTrue(text.contains("app 4.5 · wired 2.0 · compressed 5.0 · swap 0.3 / 1.0 GB"), text)
         let none = StatusReport(
             timestamp: Date(), daemon: .init(running: false, version: nil, message: nil), profile: nil,
             temperatures: [], fans: [], curve: [], power: [], safety: nil, conflicts: [], memory: nil
@@ -199,7 +199,7 @@ final class CurveCommandsTests: XCTestCase {
             power: [], safety: SafetyStateDTO(latched: false, ceilingCelsius: 100, lastTripReason: nil),
             conflicts: []
         )
-        XCTAssertTrue(report.humanDescription.contains("0% · macOS runs the fan"), report.humanDescription)
+        XCTAssertTrue(report.humanDescription.contains("→ macOS runs the fan"), report.humanDescription)
     }
 
     func testStatusSaysWhenPulseStoppedTheFan() {
@@ -211,7 +211,7 @@ final class CurveCommandsTests: XCTestCase {
             power: [], safety: SafetyStateDTO(latched: false, ceilingCelsius: 100, lastTripReason: nil, allowsStoppingFans: true),
             conflicts: []
         )
-        XCTAssertTrue(report.humanDescription.contains("0% · fan stopped by Pulse"), report.humanDescription)
+        XCTAssertTrue(report.humanDescription.contains("→ stopped by Pulse"), report.humanDescription)
     }
 
     func testStatusSaysWhenTheCurveWaitsForTheApp() {
@@ -222,13 +222,13 @@ final class CurveCommandsTests: XCTestCase {
         )
         let report = StatusReport(telemetry: telemetry, daemon: .init(running: true, version: "0.3.0", message: nil), conflicts: [])
         XCTAssertTrue(report.humanDescription.contains("profile auto (balanced paused: Pulse is closed)"), report.humanDescription)
-        XCTAssertTrue(report.humanDescription.contains("Curves run only while Pulse is open (pulse config follow-app off keeps them running)."),
+        XCTAssertTrue(report.humanDescription.contains("Curves pause when Pulse quits · 'pulse config follow-app off' keeps them running"),
                       report.humanDescription)
 
         var running = telemetry
         running.fanLease = FanLeaseDTO(held: false, followsApp: false, holders: 0)
         let cli = StatusReport(telemetry: running, daemon: .init(running: true, version: "0.3.0", message: nil), conflicts: [])
-        XCTAssertTrue(cli.humanDescription.contains("Curves keep running when Pulse is closed (pulse config follow-app)."), cli.humanDescription)
+        XCTAssertTrue(cli.humanDescription.contains("Curves keep running when Pulse is closed"), cli.humanDescription)
 
         running.fanLease = nil
         let old = StatusReport(telemetry: running, daemon: .init(running: true, version: "1.2.0", message: nil), conflicts: [])
@@ -252,11 +252,11 @@ final class CurveCommandsTests: XCTestCase {
         )
         let text = report.humanDescription
         XCTAssertTrue(text.contains("profile balanced"))
-        XCTAssertTrue(text.contains("avg 104.0 °C"))
+        XCTAssertTrue(text.contains("104 °C"))
         XCTAssertTrue(text.contains("50%"), "fan percent of its range")
-        XCTAssertTrue(text.contains("LATCHED"))
-        XCTAssertTrue(text.contains("hot-spots 110.0 °C"))
-        XCTAssertTrue(text.contains("TG Pro: RUNNING"))
+        XCTAssertTrue(text.contains("● latched · fans handed back to macOS"))
+        XCTAssertTrue(text.contains("hot spots 110 °C"))
+        XCTAssertTrue(text.contains("! TG Pro is running"))
     }
 }
 

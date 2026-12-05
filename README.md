@@ -157,28 +157,30 @@ In **Settings › Automation**, rules switch the profile for you: while an app o
 
 ```console
 $ pulse                       # same as pulse status
-pulse · daemon 1.0.0 · profile balanced · every 2 s
+Pulse  ● service 2.0.0  ·  profile balanced  ·  every 2 s
 
 Temperatures
-  CPU     avg 55.5 °C  max 75.0 °C  (Tp3P) · 12 sensors
-  GPU     avg 40.1 °C  max 41.6 °C  (Tg0D) · 4 sensors
-  Board   avg 37.3 °C  max 44.3 °C  (Ts0M) · 13 sensors
+  CPU      ███████████░░░░░░░░░░░░░  56 °C  max 75 °C  Tp3P  12 sensors
+  GPU      █████░░░░░░░░░░░░░░░░░░░  40 °C  max 42 °C  Tg0D  4 sensors
+  Board    ████░░░░░░░░░░░░░░░░░░░░  37 °C  max 44 °C  Ts0M  13 sensors
 
 Fans
-  Fan 0   1341 RPM  9% · target 1340 RPM · manual · range 1000–4900
+  Fan 0    ██░░░░░░░░░░░░░░░░░░░░░░     9%  1341 RPM   → 1340 RPM · manual
+           curve: 75 °C in, 73 °C smoothed → curve asks 1340 RPM
 
-Memory
-  Used    11.6 / 16.0 GB (72%) · app 4.3 · wired 2.0 · compressed 5.3 · pressure normal
-  Swap    0.3 / 1.0 GB
+System
+  Memory   █████████████████░░░░░░░    72%  11.6 / 16.0 GB · pressure normal
+           app 4.3 · wired 2.0 · compressed 5.3 · swap 0.3 / 1.0 GB
+  Power    18.2 W · thermal pressure nominal
 
-Safety  ok · ceiling 100.0 °C (hot-spots 110.0 °C)
+  Safety   ● ok · ceiling 100 °C, hot spots 110 °C
 
 $ pulse profile silent        # switch profile
 $ pulse curve set night --from balanced --start 75 --max 60% --activate
 $ pulse stress balanced night  # heat the Mac under each, compare
 ```
 
-Commands that show something accept `--json`. The [full list](#command-reference) is below.
+In a terminal, `pulse status` uses colours: green, amber and red as readings near their limit (`NO_COLOR=1` turns them off). Commands that show something accept `--json`. The [full list](#command-reference) is below.
 
 ## Updates
 

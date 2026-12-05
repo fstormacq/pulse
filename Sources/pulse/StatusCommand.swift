@@ -44,7 +44,7 @@ struct Status: ParsableCommand {
         } else if json {
             print(try CLIJSON.encodeString(collect()))
         } else {
-            print(collect().humanDescription, terminator: "")
+            print(collect().lines(style: .forTerminal()).joined(separator: "\n"))
         }
     }
 }
@@ -97,7 +97,7 @@ enum StatusWatch {
         }
         while true {
             let report = collect()
-            fputs(frame(report.lines), stdout)
+            fputs(frame(report.lines(style: .forTerminal())), stdout)
             fflush(stdout)
             Thread.sleep(forTimeInterval: delay(samplingInterval: report.samplingInterval))
         }
@@ -220,149 +220,242 @@ struct StatusReport: Codable, Equatable {
         self.conflicts = conflicts
     }
 
+    /// Plain text, no colours: for pipes, files and tests.
     var humanDescription: String { lines.joined(separator: "\n") + "\n" }
 
     /// The screen, one string per line: a pure function of this snapshot (what `--watch` redraws).
-    var lines: [String] {
-        var text = render()
+    var lines: [String] { lines(style: .plain) }
+
+    func lines(style: StatusStyle) -> [String] {
+        var text = render(style)
         if text.hasSuffix("\n") { text.removeLast() }
         return text.components(separatedBy: "\n")
     }
 
-    private func render() -> String {
+    /// Column where values start, after a two-space indent and the row label.
+    private static let labelWidth = 9
+
+    private func render(_ style: StatusStyle) -> String {
+        let paint = style.paint
         var out = ""
-        let daemonText: String
+        func row(_ label: String, _ value: String) {
+            out += "  " + paint.bold(pad(label, Self.labelWidth)) + value + "\n"
+        }
+        func detail(_ text: String) {
+            out += "  " + String(repeating: " ", count: Self.labelWidth) + paint.dim(text) + "\n"
+        }
+        func section(_ title: String) {
+            out += "\n" + paint.title(title) + "\n"
+        }
+
+        // Header: the service, the profile, the pace.
+        var header = paint.bold("Pulse")
         if daemon.running {
-            daemonText = "daemon \(daemon.version ?? "?")"
+            header += "  " + paint.green("●") + " service \(daemon.version ?? "?")"
         } else {
-            daemonText = "daemon not running (read-only)"
+            header += "  " + paint.yellow("●") + " service not running " + paint.dim("(read only)")
         }
-        out += "\(ProductIdentity.cliName) · \(daemonText)"
-        if let profile { out += " · profile \(profile)" }
-        if let pausedProfile { out += " (\(pausedProfile) paused: Pulse is closed)" }
-        if let samplingInterval { out += " · every \(samplingInterval) s" }
-        out += "\n"
-        if !daemon.running, let message = daemon.message {
-            out += "  \(message)\n"
+        if let profile {
+            header += paint.dim("  ·  ") + "profile " + paint.bold(profile)
+            if let pausedProfile { header += paint.dim(" (\(pausedProfile) paused: Pulse is closed)") }
         }
+        if let samplingInterval { header += paint.dim("  ·  every \(samplingInterval) s") }
+        out += header + "\n"
+        if !daemon.running, let message = daemon.message { out += paint.dim(message) + "\n" }
         if let followsApp {
-            out += followsApp
-                ? "  Curves run only while Pulse is open (\(ProductIdentity.cliName) config follow-app off keeps them running).\n"
-                : "  Curves keep running when Pulse is closed (\(ProductIdentity.cliName) config follow-app).\n"
+            out += paint.dim(followsApp
+                ? "Curves pause when Pulse quits · '\(ProductIdentity.cliName) config follow-app off' keeps them running"
+                : "Curves keep running when Pulse is closed") + "\n"
         }
 
-        out += "\nTemperatures\n"
-        if groups.isEmpty { out += "  none readable\n" }
+        // Temperatures: a bar for the average, from 20 °C to the safety ceiling.
+        let ceiling = safety?.ceilingCelsius ?? FanSafetyGuard.defaultCeilingCelsius
+        section("Temperatures")
+        if groups.isEmpty { detail("none readable") }
         for group in groups {
-            var line = "  " + pad(group.label, 8)
-            if let average = group.averageCelsius, let maximum = group.maximumCelsius, let hottest = group.hottestKey {
-                line += "avg " + pad(celsius(average), 9) + "max " + pad(celsius(maximum), 9) + pad("(\(hottest))", 7)
-            } else {
-                line += pad("sensors off (powered down)", 39)
+            let sensors = "\(group.count) sensor\(group.count == 1 ? "" : "s")"
+                + (group.inactiveCount > 0 && group.averageCelsius != nil ? ", \(group.inactiveCount) off" : "")
+            guard let average = group.averageCelsius, let maximum = group.maximumCelsius else {
+                // Same columns as a live row: the empty track, "off", then the sensor count.
+                row(group.label, paint.bar(0, width: style.barWidth, level: .ok) + " "
+                    + paint.dim(pad(leftPad("off", 6), 8 + 4 + 7 + 6) + sensors))
+                continue
             }
-            line += "· \(group.count) sensor\(group.count == 1 ? "" : "s")"
-            if group.inactiveCount > 0, group.averageCelsius != nil { line += ", \(group.inactiveCount) off" }
-            out += line + "\n"
+            let level = TemperatureLevel(celsius: maximum, ceiling: ceiling)
+            let fraction = (average - 20) / max(ceiling - 20, 1)
+            row(group.label,
+                paint.bar(fraction, width: style.barWidth, level: level) + " "
+                    + paint.level(level, pad(leftPad(degrees(average), 6), 8))
+                    + "max " + paint.level(level, pad(degrees(maximum), 7))
+                    + paint.dim(pad(group.hottestKey ?? "", 6) + sensors))
         }
 
-        out += "\nFans\n"
-        if fans.isEmpty { out += "  none reported\n" }
+        // Fans: speed within the fan's range, then what drives it.
+        section("Fans")
+        if fans.isEmpty { detail("none reported") }
         for fan in fans {
-            var line = "  " + pad("Fan \(fan.index)", 8) + pad(rpm(fan.actualRPM), 10)
-            if let percent = fan.percent { line += "\(Int(percent.rounded()))% · " }
-            line += "target \(rpm(fan.targetRPM)) · \(fan.mode)"
-            if let minimum = fan.minimumRPM, let maximum = fan.maximumRPM {
-                line += " · range \(Int(minimum))–\(Int(maximum))"
+            var value = paint.bar((fan.percent ?? 0) / 100, width: style.barWidth, level: .fan) + " "
+            value += paint.cyan(pad(leftPad(fan.percent.map { "\(Int($0.rounded()))%" } ?? "—", 6), 8))
+            value += pad(rpm(fan.actualRPM), 11) + paint.dim("→ \(rpm(fan.targetRPM)) · \(fan.mode)")
+            row("Fan \(fan.index)", value)
+            if let state = curve.first(where: { $0.index == fan.index }) {
+                let outcome = state.stopped ? "stopped by Pulse"
+                    : state.handedToSystem ? "macOS runs the fan" : "curve asks \(rpm(state.targetRPM))"
+                detail("curve: \(degrees(state.aggregatedCelsius)) in, \(degrees(state.effectiveCelsius)) smoothed → \(outcome)")
             }
-            out += line + "\n"
-        }
-
-        if !curve.isEmpty {
-            out += "\nCurve\n"
-            for state in curve {
-                out += "  " + pad("Fan \(state.index)", 8)
-                    + "\(celsius(state.aggregatedCelsius)) in → \(celsius(state.effectiveCelsius)) effective → "
-                    + (state.stopped ? "0% · fan stopped by Pulse"
-                        : state.handedToSystem ? "0% · macOS runs the fan (target \(rpm(state.targetRPM)))" : rpm(state.targetRPM)) + "\n"
+            if let minimum = fan.minimumRPM, let maximum = fan.maximumRPM, curve.isEmpty {
+                detail("range \(Int(minimum))–\(Int(maximum)) RPM")
             }
         }
 
+        // The rest of the machine: memory, power, battery.
+        section("System")
         if let memory {
-            let percent = memory.usedPercent.map { " (\(Int($0.rounded()))%)" } ?? ""
-            out += "\nMemory\n"
-            out += "  " + pad("Used", 8) + "\(gigabytes(memory.usedBytes)) / \(gigabytes(memory.totalBytes)) GB\(percent)"
-                + " · app \(gigabytes(memory.appBytes)) · wired \(gigabytes(memory.wiredBytes))"
-                + " · compressed \(gigabytes(memory.compressedBytes)) · pressure \(memory.pressure.rawValue)\n"
-            out += "  " + pad("Swap", 8) + "\(gigabytes(memory.swapUsedBytes)) / \(gigabytes(memory.swapTotalBytes)) GB\n"
+            let percent = memory.usedPercent ?? 0
+            let level: TemperatureLevel = memory.pressure == .normal ? (percent < 85 ? .ok : .warm) : memory.pressure == .warning ? .warm : .hot
+            row("Memory",
+                paint.bar(percent / 100, width: style.barWidth, level: level) + " "
+                    + paint.level(level, pad(leftPad("\(Int(percent.rounded()))%", 6), 8))
+                    + "\(gigabytes(memory.usedBytes)) / \(gigabytes(memory.totalBytes)) GB"
+                    + paint.dim(" · pressure \(memory.pressure.rawValue)"))
+            detail("app \(gigabytes(memory.appBytes)) · wired \(gigabytes(memory.wiredBytes)) · compressed \(gigabytes(memory.compressedBytes)) · swap \(gigabytes(memory.swapUsedBytes)) / \(gigabytes(memory.swapTotalBytes)) GB")
         }
-
-        let draw = power.map { "\($0.name) \(String(format: "%.1f", $0.value)) \($0.unit ?? "")" }.joined(separator: " · ")
-        if thermal != nil || !power.isEmpty {
-            out += "\nPower\n"
-            // One line: the CLI's own reading when it has one, else the daemon's.
-            if let thermal {
-                out += "  " + Self.thermalSummary(thermal) + "\n"
-            } else if !draw.isEmpty {
-                out += "  " + draw + "\n"
+        if let thermal {
+            let level: TemperatureLevel = switch thermal.thermalPressure {
+            case .nominal, .unknown: .ok
+            case .fair: .warm
+            case .serious, .critical: .hot
             }
+            var value = ""
+            if let watts = thermal.systemPowerWatts { value += String(format: "%.1f W", watts) + paint.dim(" · ") }
+            value += "thermal pressure " + paint.level(level, thermal.thermalPressure.rawValue)
+            if thermal.cpu.recorded, let speed = thermal.cpu.speedLimitPercent, speed < 100 {
+                value += paint.dim(" · ") + paint.red("CPU throttled to \(speed)%")
+            }
+            row("Power", value)
+        } else if !power.isEmpty {
+            row("Power", power.map { "\($0.name) \(String(format: "%.1f", $0.value)) \($0.unit ?? "")" }.joined(separator: " · "))
+        }
+        if let battery, let charge = battery.chargePercent {
+            let level: TemperatureLevel = charge > 40 ? .ok : charge > 15 ? .warm : .hot
+            var parts: [String] = []
+            if battery.isCharging == true {
+                parts.append("charging")
+            } else if battery.pluggedIn == true {
+                parts.append("plugged in, not charging")
+            } else if battery.pluggedIn == false {
+                parts.append("on battery")
+            }
+            if battery.upperBound < 100 { parts.append("limit \(battery.configuredLimit)") }
+            if let minutes = battery.timeToFullMinutes {
+                parts.append("\(hoursMinutes(minutes)) to full")
+            } else if let minutes = battery.timeToEmptyMinutes {
+                parts.append("\(hoursMinutes(minutes)) left")
+            }
+            row("Battery",
+                paint.bar(Double(charge) / 100, width: style.barWidth, level: level) + " "
+                    + paint.level(level, pad(leftPad("\(charge)%", 6), 8)) + parts.joined(separator: " · "))
         }
 
-        if let battery {
-            out += "\nBattery\n  " + Self.batterySummary(battery) + "\n"
-        }
-
+        // Safety last: what protects the Mac, and anything fighting over the fans.
+        out += "\n"
         if let safety {
             let hotSpot = min(safety.ceilingCelsius + FanSafetyGuard.hotSpotAllowanceCelsius, FanSafetyGuard.hotSpotHardMaximumCeilingCelsius)
-            out += "\nSafety  "
-            out += safety.latched ? "LATCHED — fans handed back to macOS" : "ok"
-            out += " · ceiling \(celsius(safety.ceilingCelsius)) (hot-spots \(celsius(hotSpot)))\n"
-            if let reason = safety.lastTripReason { out += "  last trip: \(reason)\n" }
+            let state = safety.latched
+                ? paint.red("● latched") + " · fans handed back to macOS"
+                : paint.green("● ok")
+            row("Safety", state + paint.dim(" · ceiling \(degrees(safety.ceilingCelsius)), hot spots \(degrees(hotSpot))"))
+            if let reason = safety.lastTripReason { detail("last trip: \(reason)") }
         }
-
-        if !conflicts.isEmpty {
-            out += "\nOther fan controllers\n"
-            for conflict in conflicts {
-                out += "  ! \(conflict.product): \(conflict.running ? "RUNNING" : "installed, not running") (\(conflict.evidence))\n"
-            }
-            if conflicts.contains(where: \.running) {
-                out += "  Two controllers fight over the fans: quit or uninstall the other one.\n"
-            }
+        for conflict in conflicts {
+            row(conflict.running ? "Conflict" : "Note",
+                paint.yellow("! ") + "\(conflict.product) " + (conflict.running ? paint.red("is running") : "is installed, not running")
+                    + paint.dim(" (\(conflict.evidence))"))
         }
+        if conflicts.contains(where: \.running) {
+            detail("Two controllers fight over the fans: quit or uninstall the other one.")
+        }
+        if out.hasSuffix("\n\n") { out.removeLast() }
         return out
     }
 }
 
-extension StatusReport {
-    /// `pressure nominal · CPU speed 100% · system 8.1 W`
-    static func thermalSummary(_ snapshot: PowerSnapshot) -> String {
-        var parts = ["thermal pressure \(snapshot.thermalPressure.rawValue)"]
-        if snapshot.cpu.recorded, let speed = snapshot.cpu.speedLimitPercent {
-            parts.append(speed < 100 ? "CPU throttled to \(speed)%" : "CPU not throttled")
-        }
-        if let watts = snapshot.systemPowerWatts { parts.append("system \(String(format: "%.1f", watts)) W") }
-        if let watts = snapshot.packagePowerWatts, watts > 0.05 { parts.append("adapter \(String(format: "%.1f", watts)) W") }
-        return parts.joined(separator: " · ")
+/// How `pulse status` draws: colours only on a terminal that wants them
+/// (`NO_COLOR` and `TERM=dumb` turn them off), bars sized to the window.
+struct StatusStyle: Equatable {
+    var color: Bool
+    var barWidth: Int
+
+    static let plain = StatusStyle(color: false, barWidth: 20)
+
+    static func forTerminal(environment: [String: String] = ProcessInfo.processInfo.environment) -> StatusStyle {
+        let isTerminal = isatty(STDOUT_FILENO) == 1
+        let color = isTerminal && environment["NO_COLOR"] == nil && environment["TERM"] != "dumb"
+        var size = winsize()
+        let columns = ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) == 0 && size.ws_col > 0 ? Int(size.ws_col) : 100
+        return StatusStyle(color: color, barWidth: barWidth(columns: columns))
     }
 
-    /// `72% · charging · limit 80 · 1h 20m to full`
-    static func batterySummary(_ battery: BatteryStatusDTO) -> String {
-        var parts: [String] = []
-        parts.append(battery.chargePercent.map { "\($0)%" } ?? "unreadable")
-        if battery.isCharging == true {
-            parts.append("charging")
-        } else if battery.pluggedIn == true {
-            parts.append("plugged in, not charging")
-        } else if battery.pluggedIn == false {
-            parts.append("on battery")
-        }
-        if battery.upperBound < 100 { parts.append("limit \(battery.configuredLimit)") }
-        if let minutes = battery.timeToFullMinutes {
-            parts.append("\(hoursMinutes(minutes)) to full")
-        } else if let minutes = battery.timeToEmptyMinutes {
-            parts.append("\(hoursMinutes(minutes)) left")
-        }
-        return parts.joined(separator: " · ")
+    /// The rows need about 60 columns besides the bar.
+    static func barWidth(columns: Int) -> Int {
+        min(max(columns - 62, 8), 24)
     }
+
+    var paint: Paint { Paint(enabled: color) }
+}
+
+/// Green, amber or red, from how close a reading is to its limit.
+enum TemperatureLevel {
+    case ok, warm, hot, fan
+
+    /// Amber within 30 °C of the safety ceiling, red within 10 °C.
+    init(celsius: Double, ceiling: Double) {
+        self = celsius >= ceiling - 10 ? .hot : celsius >= ceiling - 30 ? .warm : .ok
+    }
+}
+
+/// ANSI styling that disappears when colours are off.
+struct Paint {
+    var enabled: Bool
+
+    private func wrap(_ code: String, _ text: String) -> String {
+        enabled && !text.isEmpty ? "\u{1B}[\(code)m\(text)\u{1B}[0m" : text
+    }
+
+    func bold(_ text: String) -> String { wrap("1", text) }
+    func dim(_ text: String) -> String { wrap("2", text) }
+    func green(_ text: String) -> String { wrap("32", text) }
+    func yellow(_ text: String) -> String { wrap("33", text) }
+    func red(_ text: String) -> String { wrap("31", text) }
+    func cyan(_ text: String) -> String { wrap("36", text) }
+    /// Section titles: bold, and blue when colours are on.
+    func title(_ text: String) -> String { wrap("1;34", text) }
+
+    func level(_ level: TemperatureLevel, _ text: String) -> String {
+        switch level {
+        case .ok: green(text)
+        case .warm: yellow(text)
+        case .hot: red(text)
+        case .fan: cyan(text)
+        }
+    }
+
+    /// `██████░░░░`: the filled part in the level's colour, the rest dimmed.
+    func bar(_ fraction: Double, width: Int, level: TemperatureLevel) -> String {
+        let clamped = fraction.isFinite ? min(max(fraction, 0), 1) : 0
+        let filled = Int((clamped * Double(width)).rounded())
+        return self.level(level, String(repeating: "█", count: filled))
+            + dim(String(repeating: "░", count: width - filled))
+    }
+}
+
+private func leftPad(_ text: String, _ width: Int) -> String {
+    text.count >= width ? text : String(repeating: " ", count: width - text.count) + text
+}
+
+/// `57 °C`: whole degrees read better at a glance than tenths.
+private func degrees(_ value: Double) -> String {
+    "\(Int(value.rounded())) °C"
 }
 
 func hoursMinutes(_ minutes: Int) -> String {
