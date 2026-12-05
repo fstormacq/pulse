@@ -56,7 +56,7 @@ public enum DaemonUpdateDecision: Equatable, Sendable {
     /// Same version, or nothing to compare.
     case none
     /// Both are releases and the client is newer: replace the daemon with the
-    /// client's copy of `pulsed` (`pulse daemon install`).
+    /// client's copy of `pulsed` (`pulse service install`).
     case update(installed: String, available: String)
     /// Any other difference (an older client, a development build): warn only,
     /// never replace a daemon with an older or unversioned one.

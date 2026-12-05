@@ -17,7 +17,7 @@ final class StressHistory {
 extension StressTestModel: Identifiable {}
 
 /// A stress test of one curve from the app: the same engine as
-/// `pulse fan stress`, run off the main thread, its events forwarded here.
+/// `pulse stress`, run off the main thread, its events forwarded here.
 @MainActor
 @Observable
 public final class StressTestModel {

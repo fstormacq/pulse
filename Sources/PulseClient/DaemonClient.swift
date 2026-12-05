@@ -9,7 +9,7 @@ public final class DaemonClient {
     public let serviceKind: DaemonServiceKind
 
     /// Called when the running daemon is an older release than this client.
-    /// Returns true after replacing it (the CLI runs `sudo pulse daemon install`);
+    /// Returns true after replacing it (the CLI runs `sudo pulse service install`);
     /// false leaves the usual warning. Set once at startup, before any call.
     /// Never called for Pulse.app's service: the app updates it itself.
     nonisolated(unsafe) public static var outdatedDaemonHandler: ((_ installed: String) -> Bool)?
@@ -141,7 +141,7 @@ public final class DaemonClient {
         }
         // Bounded wait: never hang the CLI on a wedged daemon or undelivered message.
         if semaphore.wait(timeout: .now() + 15) == .timedOut {
-            throw PulseClientError("Timed out waiting for \(ProductIdentity.daemonName) (15s). Check '\(ProductIdentity.cliName) daemon status'.",
+            throw PulseClientError("Timed out waiting for \(ProductIdentity.daemonName) (15s). Check '\(ProductIdentity.cliName) service status'.",
                                    isConnectionFailure: true)
         }
 
@@ -197,7 +197,7 @@ public final class DaemonClient {
             emit("""
             warning: \(ProductIdentity.cliName) is \(PulseProtocolInfo.version) but the running \(ProductIdentity.daemonName) is \(ping.version).
             Install this version of the protected helper and restart the daemon:
-              sudo \(ProductIdentity.cliName) daemon install
+              sudo \(ProductIdentity.cliName) service install
             """)
         } else if let latest = ping.latestVersion,
                   PulseProtocolInfo.isVersion(latest, newerThan: PulseProtocolInfo.version) {
@@ -219,7 +219,7 @@ public final class DaemonClient {
         if URL(fileURLWithPath: executablePath).resolvingSymlinksInPath().path.contains(".app/Contents/") {
             return "\(ProductIdentity.daemonName) is not running. Open Pulse and install fan control from Settings › Service."
         }
-        return "\(ProductIdentity.daemonName) is not running. Install it with 'sudo \(ProductIdentity.cliName) daemon install' (check with '\(ProductIdentity.cliName) daemon status')."
+        return "\(ProductIdentity.daemonName) is not running. Install it with 'sudo \(ProductIdentity.cliName) service install' (check with '\(ProductIdentity.cliName) service status')."
     }
 
     private func emit(_ message: String) {

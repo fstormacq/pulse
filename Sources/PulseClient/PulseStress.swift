@@ -3,7 +3,7 @@ import Metal
 import os
 import PulseProtocol
 
-// Stress test for tuning fan curves, shared by `pulse fan stress` and the app:
+// Stress test for tuning fan curves, shared by `pulse stress` and the app:
 // a heat load on every CPU core and the GPU, run under a profile while the
 // telemetry is recorded, then a cool-down, then a summary of how the curve
 // reacted. The load runs in the calling process, so it stops with it.

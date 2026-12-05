@@ -21,7 +21,7 @@ public enum ServiceStatus: Equatable, Sendable {
     /// No poll yet.
     case checking
     /// The daemon answers. `classic`: installed by an administrator script
-    /// (Pulse 1.2 and earlier, or `sudo pulse daemon install`).
+    /// (Pulse 1.2 and earlier, or `sudo pulse service install`).
     case running(version: String, kind: DaemonServiceKind)
     case notInstalled
     /// Registered; macOS waits for the switch in System Settings › Login Items.

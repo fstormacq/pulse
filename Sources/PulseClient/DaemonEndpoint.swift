@@ -10,10 +10,10 @@ private func bootstrapLookUp(_ bootstrapPort: mach_port_t, _ name: UnsafePointer
 
 /// Which of the two installs a client talks to, and how to tell them apart.
 ///
-/// Pulse.app's service (`SMAppService`) and the classic one (`sudo pulse daemon
+/// Pulse.app's service (`SMAppService`) and the classic one (`sudo pulse service
 /// install`) use different labels and mach services, so they never collide in
 /// launchd. Only one should run at a time: the app's service removes the classic
-/// one when it starts, and `pulse daemon install` refuses while the app's is loaded.
+/// one when it starts, and `pulse service install` refuses while the app's is loaded.
 public enum DaemonEndpoint {
     /// True when launchd advertises `name`: the job is loaded (an approved app
     /// service, or a classic plist that was bootstrapped), running or not.
@@ -36,8 +36,8 @@ public enum DaemonEndpoint {
     }
 }
 
-/// What is installed on this Mac, for `pulse doctor`, `pulse daemon status`
-/// and `pulse daemon install`.
+/// What is installed on this Mac, for `pulse doctor`, `pulse service status`
+/// and `pulse service install`.
 public struct DaemonInstallations: Equatable, Sendable {
     /// /Library/LaunchDaemons/com.stormacq.pulse.daemon.plist exists.
     public var classicInstalled: Bool

@@ -65,7 +65,7 @@ final class DaemonEndpointTests: XCTestCase {
 
     func testNoDaemonPointsToTheRightFix() {
         XCTAssertTrue(DaemonClient.notRunningMessage(kind: .classic, executablePath: "/opt/homebrew/Cellar/pulse-cli/1.3.0/bin/pulse")
-            .contains("sudo pulse daemon install"))
+            .contains("sudo pulse service install"))
         let inApp = DaemonClient.notRunningMessage(kind: .classic, executablePath: "/Applications/Pulse.app/Contents/Helpers/pulse")
         XCTAssertTrue(inApp.contains("Open Pulse"))
         XCTAssertFalse(inApp.contains("sudo"))

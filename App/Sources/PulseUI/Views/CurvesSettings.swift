@@ -446,7 +446,7 @@ struct CurveDetail: View {
                 .frame(width: 32)
             VStack(alignment: .leading, spacing: 2) {
                 Text(spec.label ?? spec.name.capitalized).font(.title3.weight(.semibold))
-                Text(entry.builtin ? "Built-in preset, read-only" : "\(ProductIdentity.cliName) fan profile \(spec.name)")
+                Text(entry.builtin ? "Built-in preset, read-only" : "\(ProductIdentity.cliName) profile \(spec.name)")
                     .font(entry.builtin ? .caption : .caption.monospaced())
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
