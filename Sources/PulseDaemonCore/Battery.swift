@@ -323,13 +323,14 @@ extension PulseDaemon {
     private func makeBatteryStatusLocked(message: String?) -> BatteryStatusDTO {
         let limit = currentChargeLimitLocked()
         let observation = currentObservationLocked()
+        let systemLimit = (try? backend?.readValue(SystemChargeLimit.key)).flatMap { SystemChargeLimit.percent(fromBytes: $0.bytes) }
         let statusMessage: String?
         if let message {
             statusMessage = message
         } else if observation == nil {
             statusMessage = "No readable battery was found. Battery commands are read-only or unsupported on this Mac."
         } else if capabilities.chargingControl == nil {
-            statusMessage = "Charging control keys are unavailable on this Mac/system: macOS manages charging and charge limits cannot be enforced."
+            statusMessage = "This Mac gives Pulse no control over charging: set a limit in System Settings › Battery › Charging."
         } else {
             statusMessage = nil
         }
@@ -354,7 +355,8 @@ extension PulseDaemon {
             timeToEmptyMinutes: timeEstimate.toEmpty,
             timeToFullMinutes: timeEstimate.toFull,
             forceDischarge: config.battery.force_discharge,
-            foregroundDischargeSupported: true
+            foregroundDischargeSupported: true,
+            systemChargeLimit: systemLimit
         )
     }
 }

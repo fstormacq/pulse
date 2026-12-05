@@ -34,7 +34,7 @@ struct ServiceRestart: ParsableCommand {
             try withDaemon { try DaemonClient().restartService() }
         } else {
             guard geteuid() == 0 else {
-                throw ValidationError("Run it as root: sudo \(ProductIdentity.cliName) service restart")
+                throw CLIError("This service was installed with 'sudo \(ProductIdentity.cliName) service install': restart it with 'sudo \(ProductIdentity.cliName) service restart'. Only Pulse.app's service restarts without sudo.")
             }
             try runProcess("/bin/launchctl", ["kickstart", "-k", "system/\(kind.machServiceName)"])
         }
@@ -59,7 +59,7 @@ struct ServiceStatus: ParsableCommand {
             ping = try client.ping()
         } catch let error as PulseClientError {
             // Not running is a status, not a usage error: say what is installed.
-            if json { throw ValidationError(error.localizedDescription) }
+            if json { throw CLIError(error.localizedDescription) }
             let installs = DaemonInstallations.detect()
             print("\(ProductIdentity.daemonName): not running")
             print("  installed: \(installs.appServiceLoaded ? DaemonServiceKind.app.title : installs.classicInstalled ? DaemonServiceKind.classic.title : "no")")
@@ -129,7 +129,7 @@ struct ServiceLogs: ParsableCommand {
         try process.run()
         process.waitUntilExit()
         if process.terminationStatus != 0 {
-            throw ValidationError("log show exited with status \(process.terminationStatus); check the --last value (e.g. 10m, 1h, 2d).")
+            throw CLIError("log show exited with status \(process.terminationStatus); check the --last value (e.g. 10m, 1h, 2d).")
         }
     }
 }
@@ -140,10 +140,10 @@ struct ServiceInstall: ParsableCommand {
 
     func run() throws {
         guard geteuid() == 0 else {
-            throw ValidationError("Run it as root: sudo \(ProductIdentity.cliName) service install")
+            throw CLIError("Run it as root: sudo \(ProductIdentity.cliName) service install")
         }
         if let refusal = Self.refusal(DaemonInstallations.detect()) {
-            throw ValidationError(refusal)
+            throw CLIError(refusal)
         }
 
         let source = try Self.currentDaemonPath()
@@ -191,7 +191,7 @@ struct ServiceInstall: ParsableCommand {
         let staging = stagingDirectory.appendingPathComponent(ProductIdentity.daemonName)
         try manager.copyItem(at: source.resolvingSymlinksInPath(), to: staging)
         guard lstat(staging.path, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
-            throw ValidationError("The \(ProductIdentity.daemonName) helper must be a regular file.")
+            throw CLIError("The \(ProductIdentity.daemonName) helper must be a regular file.")
         }
         guard let emptyACL = acl_init(0) else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
         defer { acl_free(UnsafeMutableRawPointer(emptyACL)) }
@@ -213,7 +213,7 @@ struct ServiceInstall: ParsableCommand {
         guard lstat(directory.path, &info) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
         guard info.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR),
               info.st_uid == geteuid(), info.st_mode & 0o022 == 0 else {
-            throw ValidationError("Helper directory must be owned by the installing user and must not be writable by other users or groups.")
+            throw CLIError("Helper directory must be owned by the installing user and must not be writable by other users or groups.")
         }
         guard let acl = acl_get_file(directory.path, ACL_TYPE_EXTENDED) else {
             if errno == ENOENT { return }
@@ -222,7 +222,7 @@ struct ServiceInstall: ParsableCommand {
         defer { acl_free(UnsafeMutableRawPointer(acl)) }
         var entry: acl_entry_t?
         guard acl_get_entry(acl, ACL_FIRST_ENTRY.rawValue, &entry) == -1 else {
-            throw ValidationError("Helper directory must not have extended ACLs: \(directory.path)")
+            throw CLIError("Helper directory must not have extended ACLs: \(directory.path)")
         }
     }
 
@@ -234,7 +234,7 @@ struct ServiceInstall: ParsableCommand {
                 fileExists: { FileManager.default.isExecutableFile(atPath: $0) }
             )
         else {
-            throw ValidationError("Could not find \(ProductIdentity.daemonName) next to the current \(ProductIdentity.cliName) executable.")
+            throw CLIError("Could not find \(ProductIdentity.daemonName) next to the current \(ProductIdentity.cliName) executable.")
         }
         return path
     }
@@ -285,7 +285,7 @@ struct ServiceUninstall: ParsableCommand {
 
     func run() throws {
         guard geteuid() == 0 else {
-            throw ValidationError("Run it as root: sudo \(ProductIdentity.cliName) service uninstall")
+            throw CLIError("Run it as root: sudo \(ProductIdentity.cliName) service uninstall")
         }
 
         let installs = DaemonInstallations.detect()

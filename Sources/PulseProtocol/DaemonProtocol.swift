@@ -92,6 +92,9 @@ public struct BatteryStatusDTO: Codable, Equatable, Sendable {
     /// Whether maintain actively discharges down to the band (nil from older daemons).
     public var forceDischarge: Bool?
     public var foregroundDischargeSupported: Bool?
+    /// macOS's own charge limit in percent (System Settings › Battery), read
+    /// from the SMC; nil when off, unreadable, or from an older daemon.
+    public var systemChargeLimit: Int?
 
     public init(
         timestamp: Date,
@@ -110,7 +113,8 @@ public struct BatteryStatusDTO: Codable, Equatable, Sendable {
         timeToEmptyMinutes: Int? = nil,
         timeToFullMinutes: Int? = nil,
         forceDischarge: Bool? = nil,
-        foregroundDischargeSupported: Bool? = nil
+        foregroundDischargeSupported: Bool? = nil,
+        systemChargeLimit: Int? = nil
     ) {
         self.timestamp = timestamp
         self.chargePercent = chargePercent
@@ -129,6 +133,7 @@ public struct BatteryStatusDTO: Codable, Equatable, Sendable {
         self.timeToFullMinutes = timeToFullMinutes
         self.forceDischarge = forceDischarge
         self.foregroundDischargeSupported = foregroundDischargeSupported
+        self.systemChargeLimit = systemChargeLimit
     }
 }
 

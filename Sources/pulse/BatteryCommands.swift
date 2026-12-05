@@ -86,6 +86,7 @@ struct BatteryLimit: ParsableCommand {
     func run() throws {
         let client = DaemonClient()
         let parsed = try BatteryLimitValue.parse(limit)
+        if !parsed.isOff { try requireChargingControl(client) }
         try withDaemon { try client.setChargeLimit(parsed.limit, forceDischarge: forceDischarge) }
         if parsed.isOff {
             _ = try? client.setChargingEnabled(true)
@@ -115,6 +116,7 @@ struct BatteryCharge: ParsableCommand {
 
     func run() throws {
         let client = DaemonClient()
+        try requireChargingControl(client)
         try withDaemon { try client.setChargeLimit(String(target)) }
         _ = try? client.setAdapterEnabled(true)
         try withDaemon { try client.setChargingEnabled(true) }
@@ -144,7 +146,7 @@ struct BatteryDischarge: ParsableCommand {
             return
         }
         guard initial.foregroundDischargeSupported == true else {
-            throw ValidationError("This \(ProductIdentity.daemonName) cannot supervise a discharge safely. Update it with 'sudo \(ProductIdentity.cliName) service install'.")
+            throw CLIError("This \(ProductIdentity.daemonName) cannot supervise a discharge safely. Update it with 'sudo \(ProductIdentity.cliName) service install'.")
         }
         guard let charge = initial.chargePercent else {
             print("No readable battery was found; discharge is not possible on this Mac.")
@@ -226,6 +228,23 @@ struct BatteryAdapter: ParsableCommand {
     }
 }
 
+/// Stops before saving a limit the service cannot enforce (macOS 27 Macs
+/// without charging keys), and points at macOS's own setting instead.
+func requireChargingControl(_ client: DaemonClient) throws {
+    let status: BatteryStatusDTO = try withDaemon { try client.getBatteryStatus() }
+    if let message = BatteryLimitValue.unsupportedMessage(status) { throw CLIError(message) }
+}
+
+extension BatteryLimitValue {
+    /// Nil when the service can limit charging on this Mac. Pure, for tests.
+    static func unsupportedMessage(_ status: BatteryStatusDTO) -> String? {
+        guard !status.chargingControlSupported else { return nil }
+        guard status.chargePercent != nil else { return "This Mac has no battery." }
+        let current = status.systemChargeLimit.map { " macOS limits charging to \($0)% now." } ?? ""
+        return "This Mac gives Pulse no control over charging. Set a limit in System Settings › Battery › Charging.\(current)"
+    }
+}
+
 func printBatteryStatus(_ status: BatteryStatusDTO) {
     // A desktop Mac: nothing to read and nothing to control.
     if status.chargePercent == nil, status.chargingControlGroup == nil, status.adapterControlGroup == nil {
@@ -246,6 +265,9 @@ func printBatteryStatus(_ status: BatteryStatusDTO) {
         ? "\(status.configuredLimit) (lower \(status.lowerBound)%, upper \(status.upperBound)%\(forceSuffix))"
         : "none"
     print("  limit: \(limit)")
+    if let system = status.systemChargeLimit {
+        print("  macOS limit: \(system)% (System Settings › Battery › Charging)")
+    }
     print("  sleep policy: \(status.sleepPolicy)")
     print("  charging control: \(status.chargingControlGroup ?? "unsupported")")
     print("  adapter control: \(status.adapterControlGroup ?? "unsupported")")

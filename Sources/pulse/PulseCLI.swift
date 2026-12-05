@@ -10,8 +10,18 @@ func withDaemon<T>(_ body: () throws -> T) throws -> T {
     do {
         return try body()
     } catch let error as PulseClientError {
-        throw ValidationError(error.localizedDescription)
+        throw CLIError(error.localizedDescription)
     }
+}
+
+/// A failure while running a valid command (no service, missing rights, a
+/// refused change): printed as `Error: …` without the usage line, exit code 1.
+/// `ValidationError` stays for mistakes in the command line itself (exit 64).
+struct CLIError: Error, LocalizedError, CustomStringConvertible {
+    var message: String
+    init(_ message: String) { self.message = message }
+    var description: String { message }
+    var errorDescription: String? { message }
 }
 
 final class LockedISO8601Formatter: @unchecked Sendable {
@@ -86,6 +96,10 @@ struct PulseCLI: ParsableCommand {
     )
 
     static func main() {
+        if let message = RemovedCommand.message(for: Array(CommandLine.arguments.dropFirst())) {
+            fputs("Error: \(message)\n", stderr)
+            Darwin.exit(ExitCode.validationFailure.rawValue)
+        }
         DaemonClient.outdatedDaemonHandler = DaemonAutoUpdate.update(installed:)
         main(nil)
     }
@@ -128,7 +142,7 @@ func runProcess(_ executable: String, _ arguments: [String]) throws -> String {
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     let output = String(data: data, encoding: .utf8) ?? ""
     guard process.terminationStatus == 0 else {
-        throw ValidationError(output.isEmpty ? "\(executable) failed with status \(process.terminationStatus)" : output)
+        throw CLIError(output.isEmpty ? "\(executable) failed with status \(process.terminationStatus)" : output)
     }
     return output
 }

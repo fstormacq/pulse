@@ -316,10 +316,10 @@ At rest, the app uses about 0.1 % CPU and 20 MB. With a curve active, the servic
 |---|---|
 | `pulse` or `pulse status [--watch]` | Temperatures, fans, memory and swap, profile, curve, power, battery, safety, other fan apps |
 | `pulse profile [auto\|silent\|balanced\|performance\|<curve>]` | List the profiles, or switch |
-| `pulse curve list\|show\|set\|delete` | Manage curves (`set --dry-run` previews) |
+| `pulse curve list\|show\|set\|delete` | Manage your own curves (`set --dry-run` previews) |
 | `pulse fan set <rpm\|%> [--fan N] [--force]` / `pulse fan auto` | Hold the fans at a speed / back to macOS |
 | `pulse stress [<profile>…] [--load s] [--cool s] [--settle s] [--cpu-only] [--csv file]` | Stress test one or more profiles and compare them |
-| `pulse battery [limit <80\|70-80\|off>\|charge\|discharge\|adapter\|charging]` | Battery level and times, charge limit and manual control |
+| `pulse battery [limit <80\|70-80\|off>\|charge\|discharge\|adapter\|charging]` | Battery level and times, charge limit and manual control. On Macs whose SMC gives no charging control (macOS 27), Pulse shows the limit set in System Settings › Battery › Charging and refuses its own |
 | `pulse config [interval\|battery-interval\|follow-app] [value]` | Show or change the service's settings |
 | `pulse service install\|uninstall\|restart\|status\|logs` | Manage the fan service |
 | `pulse doctor [--test-fans] [--keys]` | Diagnostic report for bug reports |

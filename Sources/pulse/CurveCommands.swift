@@ -71,11 +71,11 @@ struct StressCommand: ParsableCommand {
         let list = try withDaemon { try client.listFanCurves() }
         let known = ["auto"] + list.curves.map(\.spec.name)
         for profile in profiles where !known.contains(profile) {
-            throw ValidationError("No profile named '\(profile)'. Try one of: \(known.joined(separator: ", ")) (see '\(ProductIdentity.cliName) profile').")
+            throw CLIError("No profile named '\(profile)'. Try one of: \(known.joined(separator: ", ")) (see '\(ProductIdentity.cliName) profile').")
         }
         let initial = try withDaemon { try client.getTelemetry() }
         let profiles = profiles.isEmpty ? [initial.profile] : profiles
-        guard !initial.fans.isEmpty else { throw ValidationError("This Mac has no fan: there is nothing to tune.") }
+        guard !initial.fans.isEmpty else { throw CLIError("This Mac has no fan: there is nothing to tune.") }
 
         let plan = StressPlan(loadSeconds: load, coolSeconds: cool, settleSeconds: settle, load: cpuOnly ? .cpu : .cpuAndGPU)
         let runner = StressRunner(telemetry: { try client.getTelemetry() }, activate: { try client.setFanProfile($0) },
@@ -202,25 +202,37 @@ struct CurveCommand: ParsableCommand {
 }
 
 struct CurveList: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "list", abstract: "Built-in presets and your curves.",
+    static let configuration = CommandConfiguration(commandName: "list", abstract: "Your own curves ('\(ProductIdentity.cliName) profile' lists every profile).",
         discussion: "Example: \(ProductIdentity.cliName) curve list")
 
     @Flag(name: .long, help: "Print machine-readable JSON.")
     var json = false
 
     func run() throws {
-        let list = try withDaemon { try DaemonClient().listFanCurves() }
+        let list = Self.customOnly(try withDaemon { try DaemonClient().listFanCurves() })
         if json {
             print(try CLIJSON.encodeString(list))
             return
         }
-        print(Self.render(list), terminator: "")
+        print(Self.renderCustom(list), terminator: "")
+    }
+
+    /// The list without the built-in presets: what `curve` manages.
+    static func customOnly(_ list: FanCurveListDTO) -> FanCurveListDTO {
+        FanCurveListDTO(activeProfile: list.activeProfile, curves: list.curves.filter { !$0.builtin }, invalid: list.invalid)
+    }
+
+    static func renderCustom(_ list: FanCurveListDTO) -> String {
+        guard !list.curves.isEmpty || !list.invalid.isEmpty else {
+            return "No curves of your own yet. Start from a preset: \(ProductIdentity.cliName) curve set night --from balanced\n"
+        }
+        return render(list, includeAuto: false)
     }
 
     /// The profiles, the active one marked (shared with `pulse profile`).
-    static func render(_ list: FanCurveListDTO) -> String {
+    static func render(_ list: FanCurveListDTO, includeAuto: Bool = true) -> String {
         var out = ""
-        let rows = [("auto", "system", "macOS controls the fans")]
+        let rows = (includeAuto ? [("auto", "system", "macOS controls the fans")] : [])
             + list.curves.map { entry in
                 (entry.spec.name, entry.builtin ? "built-in" : "custom", curveSummary(entry.spec))
             }
@@ -253,7 +265,7 @@ struct CurveShow: ParsableCommand {
         let client = DaemonClient()
         let list = try withDaemon { try client.listFanCurves() }
         guard let entry = list.curves.first(where: { $0.spec.name == name }) else {
-            throw ValidationError("No curve named '\(name)'. See '\(ProductIdentity.cliName) curve list'.")
+            throw CLIError("No curve named '\(name)'. See '\(ProductIdentity.cliName) curve list'.")
         }
         if json {
             print(try CLIJSON.encodeString(entry))
@@ -363,7 +375,7 @@ struct CurveSet: ParsableCommand {
         var spec: FanCurveSpec
         if let from {
             guard let source = existing.first(where: { $0.spec.name == from.lowercased() }) else {
-                throw ValidationError("No curve named '\(from)' to copy.")
+                throw CLIError("No curve named '\(from)' to copy.")
             }
             spec = source.spec
             spec.name = name
@@ -474,7 +486,7 @@ func reloadLaunchDaemon(
         if launchctl(["print", service]).status == 0 { return }
         if attempt < 4 { sleep(0.5) }
     }
-    throw ValidationError("launchctl bootstrap failed: \(lastOutput.trimmingCharacters(in: .whitespacesAndNewlines))")
+    throw CLIError("launchctl bootstrap failed: \(lastOutput.trimmingCharacters(in: .whitespacesAndNewlines))")
 }
 
 private func runLaunchctl(_ arguments: [String]) -> (status: Int32, output: String) {

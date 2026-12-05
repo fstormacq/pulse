@@ -346,7 +346,11 @@ struct StatusReport: Codable, Equatable {
             } else if battery.pluggedIn == false {
                 parts.append("on battery")
             }
-            if battery.upperBound < 100 { parts.append("limit \(battery.configuredLimit)") }
+            if battery.upperBound < 100 {
+                parts.append("limit \(battery.configuredLimit)")
+            } else if let system = battery.systemChargeLimit {
+                parts.append("limit \(system)% (macOS)")
+            }
             if let minutes = battery.timeToFullMinutes {
                 parts.append("\(hoursMinutes(minutes)) to full")
             } else if let minutes = battery.timeToEmptyMinutes {

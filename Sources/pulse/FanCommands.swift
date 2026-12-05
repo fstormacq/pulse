@@ -52,7 +52,7 @@ struct FanSet: ParsableCommand {
         let client = DaemonClient()
         let status: FansStatusDTO = try withDaemon { try client.getFans() }
         guard !status.fans.isEmpty else {
-            throw ValidationError("\(ProductIdentity.daemonName) reports no fan on this Mac.")
+            throw CLIError("\(ProductIdentity.daemonName) reports no fan on this Mac.")
         }
         let targets = try FanTarget.targets(speed, fans: status.fans, index: fan)
         for target in targets {
@@ -87,7 +87,7 @@ enum FanTarget {
         if let index {
             guard let fan = fans.first(where: { $0.index == index }) else {
                 let known = fans.map { String($0.index) }.joined(separator: ", ")
-                throw ValidationError("There is no fan \(index). This Mac has fan\(fans.count == 1 ? "" : "s") \(known).")
+                throw CLIError("There is no fan \(index). This Mac has fan\(fans.count == 1 ? "" : "s") \(known).")
             }
             chosen = [fan]
         } else {
@@ -96,7 +96,7 @@ enum FanTarget {
         return try chosen.map { fan in
             guard case .percent = speed else { return (fan.index, speed.rpm(in: FanSpeedRange(minimumRPM: 0, maximumRPM: 0))) }
             guard let minimum = fan.minimumRPM, let maximum = fan.maximumRPM, maximum > minimum else {
-                throw ValidationError("Fan \(fan.index) does not report its range, so a percent means nothing. Give an RPM instead.")
+                throw CLIError("Fan \(fan.index) does not report its range, so a percent means nothing. Give an RPM instead.")
             }
             return (fan.index, speed.rpm(in: FanSpeedRange(minimumRPM: minimum, maximumRPM: maximum)))
         }

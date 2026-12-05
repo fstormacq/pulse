@@ -53,7 +53,7 @@ struct Doctor: ParsableCommand {
         }
         if keys {
             let connection: SMCConnection
-            do { connection = try SMCConnection() } catch { throw ValidationError("Cannot open the SMC: \(error).") }
+            do { connection = try SMCConnection() } catch { throw CLIError("Cannot open the SMC: \(error).") }
             print("\nSMC keys")
             for line in try SMCKeyListing.lines(backend: connection) { print(line) }
         }

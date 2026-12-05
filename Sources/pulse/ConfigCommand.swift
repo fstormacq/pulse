@@ -142,7 +142,7 @@ struct ConfigCommand: ParsableCommand {
         case .followApp(let follow):
             let telemetry = try withDaemon { try client.getTelemetry() }
             guard let lease = telemetry.fanLease else {
-                throw ValidationError("This \(ProductIdentity.daemonName) predates this setting: curves always keep running. Update it with 'sudo \(ProductIdentity.cliName) service install'.")
+                throw CLIError("This \(ProductIdentity.daemonName) predates this setting: curves always keep running. Update it with 'sudo \(ProductIdentity.cliName) service install'.")
             }
             try withDaemon { try client.setFanLease(follow ? .followApp : .keepRunning) }
             print(Self.describeFollowApp((try? client.getTelemetry())?.fanLease ?? lease))

@@ -36,7 +36,7 @@ struct ProfileCommand: ParsableCommand {
             let list = try withDaemon { try client.listFanCurves() }
             let known = ["auto"] + list.curves.map(\.spec.name)
             guard known.contains(name.lowercased()) else {
-                throw ValidationError("No profile named '\(name)'. Try one of: \(known.joined(separator: ", ")).")
+                throw CLIError("No profile named '\(name)'. Try one of: \(known.joined(separator: ", ")).")
             }
             try withDaemon { try client.setFanProfile(name.lowercased()) }
             print("Profile \(name.lowercased()) is active.")
