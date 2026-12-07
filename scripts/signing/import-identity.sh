@@ -22,6 +22,15 @@ security set-keychain-settings "$KEYCHAIN"
 security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
 security import "$P12" -k "$KEYCHAIN" -P "$SIGNING_P12_PASSWORD" -T /usr/bin/codesign >/dev/null
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+# On the GitHub runner, codesign --keychain finds the certificate but not its key
+# ("no identity found") unless the keychain is on the user's search list.
+# delete-keychain takes it off again.
+SEARCH_LIST=()
+while IFS= read -r line; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    SEARCH_LIST+=("${line//\"/}")
+done < <(security list-keychains -d user)
+security list-keychains -d user -s "$KEYCHAIN" "${SEARCH_LIST[@]}"
 
 SHA1="$(pulse_identity_sha1 "$KEYCHAIN" "$PULSE_RELEASE_CERT_NAME")"
 if [[ -z "$SHA1" ]]; then
