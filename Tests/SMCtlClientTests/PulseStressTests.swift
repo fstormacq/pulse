@@ -147,6 +147,19 @@ func stressRunnerRunsEachProfileAndRestores() throws {
 }
 
 @Test
+func stressRunnerMarksProfilesUnderTestAsTemporary() throws {
+    let mac = FakeMac()
+    let underTest = OSAllocatedUnfairLock(initialState: [String]())
+    let runner = StressRunner(telemetry: { mac.telemetry() }, activate: { mac.activate($0) },
+                              activateUnderTest: { profile in underTest.withLock { $0.append(profile) }; mac.activate(profile) },
+                              load: { _ in mac.load })
+    let plan = StressPlan(loadSeconds: 1, coolSeconds: 0, settleSeconds: 0, sampleInterval: 0.25, holdSeconds: 0)
+    try runner.run(profiles: ["a", "b"], plan: plan)
+    #expect(underTest.withLock { $0 } == ["a", "b"], "the daemon can put the original back if the run dies")
+    #expect(mac.state.withLock { $0.activations } == ["a", "b", "silent"], "the restore itself is a final choice")
+}
+
+@Test
 func stressRunnerStopsWhenCancelledAndStillRestores() throws {
     let mac = FakeMac()
     let runner = StressRunner(telemetry: { mac.telemetry() }, activate: { mac.activate($0) }, load: { _ in mac.load })

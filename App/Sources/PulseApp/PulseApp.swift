@@ -14,7 +14,8 @@ struct PulseApp: App {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let store = PulseStore(updates: .live())
+    private let store = PulseStore.live()
+    private var explainer: ServiceExplainerWindowController?
     private var statusItem: StatusItemController?
     private var settings: SettingsWindowController?
     private var safetyNotifier: SafetyNotifier?
@@ -26,24 +27,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let settings = SettingsWindowController(store: store, automation: automation)
         self.settings = settings
         statusItem = StatusItemController(store: store) { settings.show($0) }
+        let explainer = ServiceExplainerWindowController(setup: store.serviceSetup) { settings.windowForSheet(at: .pane(.service)) }
+        self.explainer = explainer
+        store.serviceSetup.presentExplainer = { explainer.show($0) }
         safetyNotifier = SafetyNotifier(store: store)
         store.start()
     }
 
-    /// Unsaved curve edits get a chance to be saved before quitting.
+    /// Unsaved curve edits get a chance to be saved before quitting; then the
+    /// store hands the fans back to macOS (unless curves keep running).
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let settings else { return .terminateNow }
-        var immediate: Bool?
+        var cancelledAtOnce = false
         var asked = false
+        let store = self.store
         settings.confirmTermination { quit in
-            if asked {
-                sender.reply(toApplicationShouldTerminate: quit)
-            } else {
-                immediate = quit
+            guard quit else {
+                if asked { sender.reply(toApplicationShouldTerminate: false) } else { cancelledAtOnce = true }
+                return
+            }
+            // Always after this method returns .terminateLater: a Task runs later.
+            Task { @MainActor in
+                await store.prepareForQuit()
+                sender.reply(toApplicationShouldTerminate: true)
             }
         }
         asked = true
-        if let immediate { return immediate ? .terminateNow : .terminateCancel }
-        return .terminateLater
+        return cancelledAtOnce ? .terminateCancel : .terminateLater
     }
 }

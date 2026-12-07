@@ -3,9 +3,11 @@ import SMCtlDaemonCore
 import SMCtlProtocol
 
 // Logic-free entry point: everything testable lives in SMCtlDaemonCore.
-let daemon = SmctlDaemon()
+// Pulse.app's service first removes a classic install, before touching the SMC.
+let service = smctldPrepareService()
+let daemon = SmctlDaemon(service: service)
 daemon.start()
-let listener = NSXPCListener(machServiceName: SMCtlProtocolInfo.machServiceName)
+let listener = NSXPCListener(machServiceName: service.kind.machServiceName)
 let delegate = ListenerDelegate(daemon: daemon)
 listener.delegate = delegate
 listener.resume()

@@ -14,7 +14,8 @@ let package = Package(
         .library(name: "SMCtlProtocol", targets: ["SMCtlProtocol"]),
         .library(name: "SMCtlClient", targets: ["SMCtlClient"]),
         .executable(name: "pulsed", targets: ["smctld"]),
-        .executable(name: "pulse", targets: ["smctl"])
+        .executable(name: "pulse", targets: ["smctl"]),
+        .executable(name: "pulse-launcher", targets: ["pulse-launcher"])
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.5.0"),
@@ -23,6 +24,14 @@ let package = Package(
     ],
     targets: [
         .target(name: "ProductIdentity"),
+        // The stable launcher Pulse.app registers with SMAppService. No dependency
+        // but the system: scripts/signing/build-launcher.sh compiles these files
+        // (and ProductIdentity.swift) directly into the committed binary.
+        .target(name: "PulseLauncherCore"),
+        .executableTarget(
+            name: "pulse-launcher",
+            dependencies: ["PulseLauncherCore", "ProductIdentity"]
+        ),
         .target(
             name: "SMCCore",
             dependencies: ["ProductIdentity"],
@@ -83,6 +92,10 @@ let package = Package(
                 "DisplayDDC",
                 .product(name: "ArgumentParser", package: "swift-argument-parser")
             ]
+        ),
+        .testTarget(
+            name: "PulseLauncherCoreTests",
+            dependencies: ["PulseLauncherCore"]
         ),
         .testTarget(
             name: "SMCCoreTests",

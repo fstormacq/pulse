@@ -49,6 +49,9 @@ public final class PulseStore {
     public static let historyLength = 150
     static let curvesRefreshInterval: TimeInterval = 30
     static let conflictsRefreshInterval: TimeInterval = 60
+    /// After a refused lease request (an account that is not an administrator),
+    /// ask again only this often.
+    static let leaseRetryInterval: TimeInterval = 60
 
     public private(set) var telemetry: TelemetryDTO?
     public private(set) var daemonState: DaemonState = .connecting
@@ -90,9 +93,15 @@ public final class PulseStore {
     @ObservationIgnored private var menuBarMaximum = TemperatureSmoother(timeConstantSeconds: 8)
     @ObservationIgnored private var menuBarGPUAverage = TemperatureSmoother(timeConstantSeconds: 8)
     @ObservationIgnored private var menuBarGPUMaximum = TemperatureSmoother(timeConstantSeconds: 8)
+    /// "Keep curves running when Pulse is closed" (`SettingsKey.keepCurvesRunning`).
+    @ObservationIgnored private let keepCurvesRunning: @Sendable () -> Bool
+    @ObservationIgnored private var leaseRetryAt: Date?
+    @ObservationIgnored private var quitting = false
 
     /// New releases and the service's version (see `UpdateCenter`).
     public let updates: UpdateCenter
+    /// Installing, approving and removing the service (see `ServiceSetup`).
+    public let serviceSetup: ServiceSetup
     /// The stress test running from Settings, if any. It owns the fan profile
     /// until it ends: switching would make its readings measure another curve.
     public private(set) var stressTest: StressTestModel?
@@ -106,12 +115,24 @@ public final class PulseStore {
     public var canSwitchProfile: Bool { canControlFans && stressTest == nil }
 
     public init(service: any PulseService = DaemonPulseService(), fallback: DirectSensorService? = DirectSensorService(),
-                updates: UpdateCenter? = nil, memory: @escaping @Sendable () -> MemoryStatus? = MemoryStatus.current) {
+                updates: UpdateCenter? = nil, serviceSetup: ServiceSetup? = nil,
+                memory: @escaping @Sendable () -> MemoryStatus? = MemoryStatus.current,
+                keepCurvesRunning: @escaping @Sendable () -> Bool = { UserDefaults.standard.bool(forKey: SettingsKey.keepCurvesRunning) }) {
         self.service = service
         self.fallback = fallback
         self.readMemory = memory
+        self.keepCurvesRunning = keepCurvesRunning
         self.updates = updates ?? .inert()
+        self.serviceSetup = serviceSetup ?? .preview(.notRegistered, service: service)
         self.updates.onServiceUpdated = { [weak self] in await self?.refresh(forceLists: true) }
+        self.serviceSetup.onChange = { [weak self] in await self?.refresh(forceLists: true) }
+    }
+
+    /// The app's own store: the daemon over XPC, macOS's service registration,
+    /// and update checks.
+    public static func live() -> PulseStore {
+        let service = DaemonPulseService()
+        return PulseStore(service: service, updates: .live(service: service), serviceSetup: .live(service: service))
     }
 
     // MARK: Polling
@@ -175,14 +196,18 @@ public final class PulseStore {
         let service = self.service
         let result = await Task.detached { Result { try service.telemetry() } }.value
         switch result {
-        case .success(let telemetry):
+        case .success(var telemetry):
+            if let leased = await reconcileFanLease(telemetry, now: now) { telemetry = leased }
             self.telemetry = telemetry
             if let event = safetyTracker.update(telemetry) { emitSafetyEvent(event) }
             assignIfChanged(\.daemonState, .connected(version: telemetry.daemonVersion))
-            updates.observe(daemonVersion: telemetry.daemonVersion, latestFromDaemon: telemetry.latestVersion, now: now)
+            updates.observe(daemonVersion: telemetry.daemonVersion, service: telemetry.service,
+                            latestFromDaemon: telemetry.latestVersion, now: now)
+            serviceSetup.observe(daemon: daemonState, service: telemetry.service, now: now)
         case .failure(let error):
             updates.observe(daemonVersion: nil, latestFromDaemon: nil, now: now)
             assignIfChanged(\.daemonState, .unavailable(message: Self.describe(error)))
+            serviceSetup.observe(daemon: daemonState, service: nil, now: now)
             assignIfChanged(\.curves, [])
             assignIfChanged(\.invalidCurves, [:])
             if let fallback {
@@ -200,6 +225,76 @@ public final class PulseStore {
         if forceLists || isStale(lastConflictsRefresh, Self.conflictsRefreshInterval, now: now) {
             assignIfChanged(\.conflicts, await Task.detached { service.conflicts() }.value)
             lastConflictsRefresh = now
+        }
+    }
+
+    // MARK: Fan lease
+
+    /// The daemon can hand the fans back when the app quits (older ones cannot).
+    public var fanLeaseSupported: Bool { daemonState.isConnected && telemetry?.fanLease != nil }
+
+    /// What to ask the daemon so its lease matches the setting; nil when it does.
+    /// The daemon reports the lease per connection, so a new connection (the
+    /// daemon restarted, crashed or was upgraded) shows up as not held and the
+    /// lease is taken again.
+    nonisolated static func leaseAction(for lease: FanLeaseDTO, keepCurvesRunning: Bool) -> FanLeaseAction? {
+        if keepCurvesRunning { return lease.held || lease.followsApp ? .keepRunning : nil }
+        return lease.held ? nil : .hold
+    }
+
+    /// Takes (or gives up) the fan lease when `telemetry` shows it differs from
+    /// the setting; returns fresh telemetry after a change, so a paused curve
+    /// shows as running straight away rather than as Auto for one poll.
+    private func reconcileFanLease(_ telemetry: TelemetryDTO, now: Date) async -> TelemetryDTO? {
+        guard !quitting, let lease = telemetry.fanLease,
+              let action = Self.leaseAction(for: lease, keepCurvesRunning: keepCurvesRunning()) else { return nil }
+        if let leaseRetryAt, now < leaseRetryAt { return nil }
+        let service = self.service
+        let result = await Task.detached { Result { () throws -> TelemetryDTO in
+            try service.setFanLease(action)
+            return try service.telemetry()
+        } }.value
+        switch result {
+        case .success(let fresh):
+            leaseRetryAt = nil
+            return fresh
+        case .failure:
+            leaseRetryAt = now.addingTimeInterval(Self.leaseRetryInterval)
+            return nil
+        }
+    }
+
+    /// The setting changed: apply it now.
+    public func fanLeaseSettingChanged() async {
+        leaseRetryAt = nil
+        await refresh()
+    }
+
+    /// Before quitting: stops polling, lets a stress test restore the profile
+    /// it replaced, then releases the lease so macOS takes the fans back at
+    /// once. Bounded: a quit never waits on a stuck daemon, and the connection
+    /// closing with the process releases the lease anyway.
+    public func prepareForQuit() async {
+        quitting = true
+        stop()
+        if let stressTest {
+            stressTest.stop()
+            for _ in 0..<30 where self.stressTest != nil {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        guard telemetry?.fanLease?.held == true else { return }
+        let service = self.service
+        await Self.wait(atMost: 2) { try? service.setFanLease(.release) }
+    }
+
+    /// Runs `work` on a background queue and returns when it finishes or after
+    /// `seconds`, whichever comes first.
+    nonisolated static func wait(atMost seconds: Double, _ work: @escaping @Sendable () -> Void) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let once = OneShot(continuation)
+            DispatchQueue.global().async { work(); once.resume() }
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { once.resume() }
         }
     }
 
@@ -424,5 +519,22 @@ public final class PulseStore {
             return error.localizedDescription
         }
         return (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+    }
+}
+
+/// Resumes a continuation once, whoever comes first.
+private final class OneShot: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    init(_ continuation: CheckedContinuation<Void, Never>) {
+        self.continuation = continuation
+    }
+
+    func resume() {
+        lock.withLock {
+            continuation?.resume()
+            continuation = nil
+        }
     }
 }

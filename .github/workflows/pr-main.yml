@@ -69,6 +69,23 @@ jobs:
         with:
           fetch-depth: 0  # the tags, for the notes
 
+      - name: Load the signing certificate
+        # The launcher in the app only runs a pulsed signed with this certificate
+        # (CONTRIBUTING.md, Signing). The keychain lives for this job only.
+        env:
+          SIGNING_P12: ${{ secrets.SIGNING_P12 }}
+          SIGNING_P12_PASSWORD: ${{ secrets.SIGNING_P12_PASSWORD }}
+        run: |
+          if [[ -z "$SIGNING_P12" || -z "$SIGNING_P12_PASSWORD" ]]; then
+            echo "::error::The SIGNING_P12 and SIGNING_P12_PASSWORD secrets are missing. A release is signed with the \"Pulse Code Signing\" certificate: see CONTRIBUTING.md, Signing."
+            exit 1
+          fi
+          scripts/signing/check-launcher.sh
+          p12="$RUNNER_TEMP/pulse-code-signing.p12"
+          printf '%s' "$SIGNING_P12" | base64 --decode > "$p12"
+          scripts/signing/import-identity.sh "$p12" >> "$GITHUB_ENV"
+          rm -f "$p12"
+
       - name: Package
         run: |
           make package VERSION="$VERSION"
@@ -82,6 +99,13 @@ jobs:
             cat dist/release/SHA256SUMS
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Delete the signing keychain
+        if: always()
+        run: |
+          if [[ -n "${PULSE_SIGNING_KEYCHAIN:-}" ]]; then
+            security delete-keychain "$PULSE_SIGNING_KEYCHAIN" || true
+          fi
 
       - name: Upload the assets
         # Named after dev's head: release.yml finds them from the merge commit.

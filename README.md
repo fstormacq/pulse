@@ -46,10 +46,22 @@ No Homebrew? Download `Pulse-<version>.zip` from the [latest release](https://gi
 ### First launch
 
 1. **Open Pulse** from Applications. It lives in the menu bar, not in the Dock.
-2. **Click the Pulse icon**, then **Install…**, and enter your password. This installs the small service that drives the fans. Until then, Pulse only shows temperatures.
+2. **Click the Pulse icon**, then **Install…**. Pulse explains what it installs, then macOS asks you to turn Pulse on in **System Settings › Login Items**, with Touch ID or your password. This installs the small service that drives the fans. Until then, Pulse only shows temperatures.
 3. **Pick a profile.** *Balanced* is a good start.
 
 To have Pulse start with your Mac, turn on **Open Pulse at login** in Settings › General.
+
+### What macOS will show you
+
+Pulse needs administrator approval once, because only root can set fan speeds. Here is every window you will see, so none of them comes as a surprise:
+
+1. **Pulse Settings opens at Service** and explains, in a sheet, what is installed and what comes next. Nothing happens until you click **Continue**.
+2. **A notification, "App Background Activity"**: *"Pulse" can run in the background for all users*. Click it, or let Pulse open System Settings for you.
+3. **System Settings › General › Login Items**: turn **Pulse** on, then confirm with Touch ID or your password. The window says *Login Items is trying to modify your system settings*: that's macOS asking you, not Pulse.
+
+That's all. Updates replace the service without asking again. The service is a small program inside Pulse.app; it reads the sensors, sets the fan speeds and nothing else, and it stops when you move Pulse to the Trash. Its code is in this repository.
+
+Downloaded the zip rather than using Homebrew? The very first launch shows macOS's usual warning for apps that Apple hasn't notarized (see above): Pulse is signed by its developer, not through Apple's paid program.
 
 ### Command line only
 
@@ -176,24 +188,29 @@ Pulse tells you when a new version is out, in the popover and in `pulse`. To upd
 $ brew upgrade --cask fstormacq/tap/pulse        # or: brew upgrade fstormacq/tap/pulse-cli
 ```
 
-The fan service updates itself: the next time Pulse starts, it asks for your password once and installs its new version. Your profiles and curves are kept. With the command line only, the next `pulse` command does the same through `sudo`.
+The fan service updates itself: the next time Pulse starts, it restarts its service with the new version, without asking anything. Your profiles and curves are kept. Coming from Pulse 1.2 or earlier, Pulse asks once to move its service into **System Settings › Login Items**. With the command line only, the next `pulse` command updates the service through `sudo`.
 
 ## How Pulse keeps your Mac safe
 
 - **A temperature guard you can't turn off.** If a sensor stays above 100 °C (110 °C for the chip's hot spots), or if no sensor can be read, Pulse hands the fans back to macOS and notifies you. Near the limit it reads the sensors every second.
-- **Nothing gets stuck.** Quitting Pulse, a crash or uninstalling all return the fans to macOS.
+- **Quitting gives the fans back.** When Pulse quits, crashes or is force quit, macOS takes the fans back, and your curve resumes when you open Pulse again. To keep a curve running without the app, turn on **Settings › Service › Keep curves running when Pulse is closed**, or run `pulse fan follow-app off`. Curves set only with the `pulse` command keep running, as they always have. A stress test cut short by a crash puts your profile back too.
+- **The service never leaves a fan behind.** When it stops or is uninstalled, it hands every fan back to macOS first. If it is killed, launchd restarts it, and it takes over again: your curve if one should run, macOS otherwise.
 - **One small privileged service.** Only `pulsed` writes to the hardware. The app and the `pulse` command ask it over XPC, and it checks every request.
 - **It degrades gracefully.** If a macOS update changes the hardware interface, fan control turns read-only and says so.
 - **It warns about other fan apps** (TG Pro, Macs Fan Control, Stats, …), which would fight over the fans.
 
 ## Uninstall
 
+**Settings › Service › Uninstall Pulse Completely…** removes everything at once, without a password: macOS takes the fans back, then Pulse deletes its service, your curves and settings (`/etc/pulse`), the `pulse` command, its preferences, and moves itself to the Trash. Installed with Homebrew? Run `brew uninstall --cask fstormacq/tap/pulse` afterwards so Homebrew forgets it.
+
+To keep your curves for later, use **Settings › Service › Uninstall…** instead: it only removes the service. Moving Pulse to the Trash also stops its service, and `brew uninstall --zap --cask fstormacq/tap/pulse` removes the rest.
+
+Command line only:
+
 ```console
 $ sudo pulse daemon uninstall      # stops the service and hands the fans back to macOS
-$ brew uninstall --cask fstormacq/tap/pulse      # or: brew uninstall fstormacq/tap/pulse-cli
+$ brew uninstall fstormacq/tap/pulse-cli
 ```
-
-Without Homebrew: **Settings › Service › Uninstall…**, then drag Pulse to the Trash.
 
 ## Help
 
@@ -298,6 +315,7 @@ At rest, the app uses about 0.1 % CPU and 20 MB. With a curve active, the servic
 | `pulse fan curve list\|show\|set\|delete` | Manage curves (`set --dry-run` previews) |
 | `pulse fan stress <profile>… [--load s] [--cool s] [--cpu-only] [--csv file]` | Stress test one or more profiles and compare them |
 | `pulse fan interval [1-5] [--on-battery]` | How often the sensors are read |
+| `pulse fan follow-app [on\|off]` | Whether curves stop when the app quits |
 | `pulse fan set <rpm>` / `pulse fan auto` | Fixed speed / back to macOS |
 | `pulse doctor [--test-fans]` | Diagnostic report for bug reports |
 | `pulse sensors`, `pulse power status` | Raw sensors, thermal pressure and power |

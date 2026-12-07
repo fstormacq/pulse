@@ -187,19 +187,23 @@ public struct DaemonStatusDTO: Codable, Equatable, Sendable {
     public var configPath: String
     public var lastEvaluation: Date?
     public var lastError: String?
+    /// How the daemon was installed; nil from daemons that predate it (classic).
+    public var service: DaemonServiceDTO?
 
     public init(
         timestamp: Date,
         periodSeconds: Double,
         configPath: String,
         lastEvaluation: Date?,
-        lastError: String?
+        lastError: String?,
+        service: DaemonServiceDTO? = nil
     ) {
         self.timestamp = timestamp
         self.periodSeconds = periodSeconds
         self.configPath = configPath
         self.lastEvaluation = lastEvaluation
         self.lastError = lastError
+        self.service = service
     }
 }
 
@@ -279,9 +283,15 @@ public struct SetFanAutoRequestDTO: Codable, Equatable, Sendable {
 
 public struct SetFanProfileRequestDTO: Codable, Equatable, Sendable {
     public var name: String
+    /// Pulse: a stress test switching to the profile under test. The daemon
+    /// remembers the profile it replaced and puts it back if this connection
+    /// ends (the app or CLI crashed) or the daemon restarts before the run
+    /// restores it. Older daemons ignore it.
+    public var temporary: Bool?
 
-    public init(name: String) {
+    public init(name: String, temporary: Bool? = nil) {
         self.name = name
+        self.temporary = temporary
     }
 }
 

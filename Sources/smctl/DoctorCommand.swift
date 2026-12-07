@@ -56,6 +56,16 @@ struct DoctorReport: Codable, Equatable {
         var configPath: String?
         var lastError: String?
         var message: String?
+        /// The running daemon's install ("app" or "classic"); nil when it does not
+        /// answer or predates the field (classic).
+        var service: DaemonServiceKind? = nil
+        var appBundlePath: String? = nil
+        /// What is installed on disk and in launchd, answering or not.
+        var classicInstalled = false
+        var appServiceLoaded = false
+        /// `launchctl print` of the app's service when it is loaded but does not answer.
+        var appServiceState: String? = nil
+        var appServiceLastExit: String? = nil
     }
 
     struct Fan: Codable, Equatable {
@@ -99,6 +109,8 @@ struct DoctorReport: Codable, Equatable {
             daemonMessage = (error as? SMCtlClientError)?.localizedDescription ?? String(describing: error)
         }
         let status = telemetry == nil ? nil : try? client.getDaemonStatus()
+        let installs = DaemonInstallations.detect()
+        let job = telemetry == nil && installs.appServiceLoaded ? LaunchdJobInfo.read(label: DaemonServiceKind.app.machServiceName) : nil
         var report = DoctorReport(
             timestamp: Date(),
             machine: .current(),
@@ -109,7 +121,13 @@ struct DoctorReport: Codable, Equatable {
                 profile: telemetry?.profile,
                 configPath: status?.configPath,
                 lastError: telemetry?.lastError ?? status?.lastError,
-                message: daemonMessage
+                message: daemonMessage,
+                service: telemetry.map { $0.service?.kind ?? .classic },
+                appBundlePath: telemetry?.service?.appBundlePath,
+                classicInstalled: installs.classicInstalled,
+                appServiceLoaded: installs.appServiceLoaded,
+                appServiceState: job?.state,
+                appServiceLastExit: job?.lastExitCode
             ),
             smc: .probe(liveFans: telemetry?.fans),
             safety: telemetry?.safety,
@@ -203,16 +221,32 @@ struct DoctorCheck: Codable, Equatable {
 
         if daemon.running {
             checks.append(.init(level: .ok, name: "daemon", detail: "\(ProductIdentity.daemonName) \(daemon.version ?? "?") responds"))
+            let kind = daemon.service ?? .classic
+            var installedBy = kind.title
+            if kind == .app, let bundle = daemon.appBundlePath { installedBy += ", from \(bundle)" }
+            checks.append(.init(level: .info, name: "service", detail: installedBy))
             if let version = daemon.version, version != daemon.cliVersion {
                 checks.append(.init(level: .warning, name: "versions",
-                                    detail: "daemon \(version) and CLI \(daemon.cliVersion) differ; reinstall the service"))
+                                    detail: "daemon \(version) and CLI \(daemon.cliVersion) differ; "
+                                        + (kind == .app ? "open Pulse, which restarts its service with its own version" : "reinstall the service")))
             }
             if let error = daemon.lastError {
                 checks.append(.init(level: .warning, name: "daemon error", detail: error))
             }
+        } else if daemon.appServiceLoaded {
+            let exit = daemon.appServiceLastExit.map { ", last exit \($0)" } ?? ""
+            let stale = LaunchdJobInfo(state: daemon.appServiceState, lastExitCode: daemon.appServiceLastExit).needsApproval
+            checks.append(.init(level: .problem, name: "daemon",
+                                detail: "Pulse.app's service is approved but does not answer (\(daemon.appServiceState ?? "unknown state")\(exit)); "
+                                    + (stale ? "macOS needs it approved again: Pulse › Settings › Service"
+                                             : "see Pulse › Settings › Service")))
         } else {
             checks.append(.init(level: .problem, name: "daemon",
                                 detail: "not reachable (\(daemon.message ?? "unknown error")); Pulse is read-only"))
+        }
+        if daemon.classicInstalled && daemon.appServiceLoaded {
+            checks.append(.init(level: .warning, name: "service",
+                                detail: "both Pulse.app's service and a '\(DaemonServiceKind.classic.title)' install are present; the app's removes the other when it starts"))
         }
 
         let smc = report.smc

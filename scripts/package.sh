@@ -15,7 +15,8 @@ OUT="$ROOT/dist/release"
 "$ROOT/scripts/set-version.sh" "$VERSION" >/dev/null
 trap '"$ROOT/scripts/set-version.sh" --dev >/dev/null' EXIT
 
-"$ROOT/scripts/build-app.sh"
+# Release builds only: the release certificate and the committed launcher.
+PULSE_RELEASE=1 "$ROOT/scripts/build-app.sh"
 
 APP="$ROOT/dist/Pulse.app"
 BUILT="$("$APP/Contents/Helpers/pulse" --version)"

@@ -313,6 +313,14 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// Opens the window at `destination` for a sheet to attach to; nil while
+    /// another sheet is open there.
+    public func windowForSheet(at destination: SettingsDestination) -> NSWindow? {
+        show(destination)
+        guard let window, window.attachedSheet == nil else { return nil }
+        return window
+    }
+
     public func show(_ destination: SettingsDestination = .pane(.general)) {
         // A sheet (the stress test, an alert) is open: only bring the window
         // back. Switching tabs or curves under it detaches the sheet, which

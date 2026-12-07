@@ -3,10 +3,144 @@ import Foundation
 import ProductIdentity
 import ServiceManagement
 
-/// Installs the privileged daemon and the `pulse` CLI using the binaries bundled
-/// in Pulse.app/Contents/Helpers, after the standard macOS administrator prompt.
+/// `SMAppService.daemon`'s status for Pulse's service.
+public enum ServiceRegistration: String, Equatable, Sendable {
+    /// Never registered, or unregistered.
+    case notRegistered
+    /// Registered; macOS waits for the user to turn it on in System Settings ›
+    /// Login Items (Touch ID or password).
+    case requiresApproval
+    /// Approved: launchd runs it. Not a proof that it runs (see `ServiceStatus`).
+    case enabled
+    /// This build has no service property list (a `swift run` build).
+    case notFound
+}
+
+/// Registers Pulse's service with macOS. A protocol so tests and snapshots can
+/// play every state without touching the system.
+/// The last step of "Uninstall Pulse completely", after the service removed
+/// what root owns: Pulse stops opening at login, forgets its preferences, moves
+/// itself to the Trash and quits. A build that is not an app bundle (`swift run`)
+/// is never moved anywhere.
+@MainActor
+public enum AppRemoval {
+    public static func removeAppAndQuit() {
+        try? SMAppService.mainApp.unregister()
+        if let identifier = Bundle.main.bundleIdentifier {
+            UserDefaults.standard.removePersistentDomain(forName: identifier)
+        }
+        let bundle = Bundle.main.bundleURL
+        guard bundle.pathExtension == "app" else {
+            quit()
+            return
+        }
+        NSWorkspace.shared.recycle([bundle]) { _, _ in
+            Task { @MainActor in quit() }
+        }
+    }
+
+    /// Quits from the next turn of the run loop. Called from a task, `terminate`
+    /// would wait for `applicationShouldTerminate`'s `.terminateLater`, whose
+    /// reply comes from another main-actor task, which cannot run while this
+    /// one waits: the app would hang in the menu bar.
+    static func quit() {
+        NSApplication.shared.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
+    }
+}
+
+public protocol ServiceRegistrar: Sendable {
+    func status() -> ServiceRegistration
+    /// Asks macOS to run the service. The first time, macOS shows a notification
+    /// and the status becomes `.requiresApproval`.
+    func register() throws
+    /// Stops the service (launchd sends it SIGTERM: it hands the fans back to
+    /// macOS) and forgets the approval. No password.
+    func unregister() async throws
+    func openLoginItems()
+    /// launchd gave up launching the approved service (`spawn failed`).
+    func launchFailed() -> Bool
+}
+
+extension ServiceRegistrar {
+    public func launchFailed() -> Bool { false }
+}
+
+/// The real one: `SMAppService.daemon` with the property list in
+/// `Pulse.app/Contents/Library/LaunchDaemons`, which runs the stable launcher.
+public struct AppServiceRegistrar: ServiceRegistrar {
+    public init() {}
+
+    private var service: SMAppService { .daemon(plistName: ProductIdentity.appServicePlistName) }
+
+    public func status() -> ServiceRegistration {
+        let plist = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Library/LaunchDaemons/\(ProductIdentity.appServicePlistName)")
+        return Self.registration(service.status, plistInBundle: FileManager.default.fileExists(atPath: plist.path))
+    }
+
+    /// macOS answers `.notFound` for a service it has never registered, even with
+    /// the property list in the bundle (measured on macOS 27): only a
+    /// bundle without it is really "not found".
+    static func registration(_ status: SMAppService.Status, plistInBundle: Bool) -> ServiceRegistration {
+        switch status {
+        case .notRegistered: .notRegistered
+        case .requiresApproval: .requiresApproval
+        case .enabled: .enabled
+        case .notFound: plistInBundle ? .notRegistered : .notFound
+        @unknown default: .notRegistered
+        }
+    }
+
+    public func register() throws {
+        do {
+            try service.register()
+        } catch {
+            // The first registration "fails" with "Operation not permitted" while
+            // it waits for the user's approval: that is the expected path.
+            if status() == .requiresApproval { return }
+            throw error
+        }
+    }
+
+    public func unregister() async throws {
+        try await service.unregister()
+    }
+
+    public func openLoginItems() {
+        SMAppService.openSystemSettingsLoginItems()
+    }
+
+    /// `launchctl print` needs no root for the system domain. Measured after
+    /// moving Pulse.app: "spawn failed" 2 s after a restart, where waiting for
+    /// the start grace took 20.
+    public func launchFailed() -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        process.arguments = ["print", "system/\(ProductIdentity.appServiceLabel)"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            return false
+        }
+        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        return Self.spawnFailed(in: output)
+    }
+
+    static func spawnFailed(in launchctlPrint: String) -> Bool {
+        launchctlPrint.split(separator: "\n").contains {
+            $0.trimmingCharacters(in: .whitespaces) == "job state = spawn failed"
+        }
+    }
+}
+
+/// Where the app's helpers are, the `pulse` command, and launch at login.
+/// The service itself is `ServiceSetup`'s.
 public enum ServiceInstaller {
-    public static let cliLinkPath = "/usr/local/bin/\(ProductIdentity.cliName)"
+    public static let cliLinkPath = ProductIdentity.cliLinkPath
 
     /// `Contents/Helpers` inside the app bundle. During development (swift run),
     /// set PULSE_HELPERS_DIR to the core package's `.build/release`.
@@ -47,25 +181,6 @@ public enum ServiceInstaller {
 
     public static var cliLinkInstalled: Bool { installedCLILink != nil }
 
-    /// Returns false when the user cancelled the password prompt. `prompt`
-    /// replaces the first line of the macOS dialog.
-    @discardableResult
-    public static func installDaemon(prompt: String? = nil) throws -> Bool {
-        try runAsAdministrator(shellCommand([bundledCLI.path, "daemon", "install"]), prompt: prompt)
-    }
-
-    public static func uninstallDaemon() throws {
-        try runAsAdministrator(shellCommand([bundledCLI.path, "daemon", "uninstall"]))
-    }
-
-    /// Links /usr/local/bin/pulse to the bundled CLI, for Terminal and SSH.
-    public static func installCLILink() throws {
-        let directory = (cliLinkPath as NSString).deletingLastPathComponent
-        try runAsAdministrator(
-            shellCommand(["/bin/mkdir", "-p", directory]) + " && " + shellCommand(["/bin/ln", "-sf", bundledCLI.path, cliLinkPath])
-        )
-    }
-
     // MARK: Launch at login
 
     public static var launchesAtLogin: Bool {
@@ -78,51 +193,6 @@ public enum ServiceInstaller {
         } else {
             try SMAppService.mainApp.unregister()
         }
-    }
-
-    // MARK: Helpers
-
-    /// POSIX shell quoting: every argument single-quoted.
-    static func shellCommand(_ arguments: [String]) -> String {
-        arguments.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
-    }
-
-    /// AppleScript string literal for `command`.
-    static func appleScriptLiteral(_ command: String) -> String {
-        "\"" + command.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
-    }
-
-    /// Runs `command` as root after the standard administrator prompt. Runs
-    /// osascript in a child process: NSAppleScript had to run on the main
-    /// thread, which froze the app for as long as the prompt was open.
-    @discardableResult
-    private static func runAsAdministrator(_ command: String, prompt: String? = nil) throws -> Bool {
-        guard helpersAvailable else {
-            throw InstallerError("The bundled \(ProductIdentity.cliName) helpers were not found in \(helpersDirectory.path).")
-        }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        let promptClause = prompt.map { " with prompt \(appleScriptLiteral($0))" } ?? ""
-        process.arguments = ["-e", "do shell script \(appleScriptLiteral(command))\(promptClause) with administrator privileges"]
-        let errors = Pipe()
-        process.standardError = errors
-        process.standardOutput = FileHandle.nullDevice
-        try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus != 0 else { return true }
-        let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        // -128: the user cancelled the password prompt.
-        if message.hasSuffix("(-128)") { return false }
-        throw InstallerError(cleanMessage(message))
-    }
-
-    /// "0:42: execution error: Some text (1)" → "Some text".
-    static func cleanMessage(_ message: String) -> String {
-        var text = message
-        if let range = text.range(of: "execution error: ") { text = String(text[range.upperBound...]) }
-        if let range = text.range(of: #" \(-?\d+\)$"#, options: .regularExpression) { text.removeSubrange(range) }
-        return text.isEmpty ? "Installation failed." : text
     }
 }
 

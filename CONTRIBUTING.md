@@ -70,14 +70,63 @@ The [pull request template](.github/pull_request_template.md) lists these as che
 
 Unit tests never touch the SMC: they run on fakes (`SampleService` in the app, a fake SMC backend in the daemon tests). CI machines have no fans to drive. A change to fan control therefore needs a run on a real Mac:
 
-1. Build and install your version: `make app`, open `dist/Pulse.app`, then **Settings › Service › Reinstall…** (or `swift build -c release && sudo .build/release/pulse daemon install` for the CLI only).
+1. Build and install your version: `scripts/signing/make-identity.sh --dev` once (see [Signing](#signing)), then `make app`, open `dist/Pulse.app`, and **Install…** (or **Settings › Service › Restart** when its service already runs). For the CLI only: `swift build -c release && sudo .build/release/pulse daemon install`.
 2. `pulse doctor --test-fans` checks that every fan obeys and hands them back.
 3. `pulse fan stress <profile>` (or **Stress Test…** in the app) heats the Mac under a curve and shows how the fans respond.
 4. `scripts/hardware-campaign.sh` runs the full campaign (install, profiles, sleep, `kill -9`, safety guard, reboot…) and writes a report in `docs/campaign/`.
+5. `scripts/handback-check.sh` checks that the fans go back to macOS when the app quits or is killed, when the service is killed, and when it is uninstalled, and measures how long each takes.
 
-Every fan write goes through the daemon's safety guard, and quitting or killing the daemon hands the fans back to macOS. Still, watch the temperatures while you test, and run `pulse fan auto` if anything looks wrong.
+Every fan write goes through the daemon's safety guard, stopping the daemon hands the fans back to macOS, and so does quitting the app (unless *Keep curves running when Pulse is closed* is on). Still, watch the temperatures while you test, and run `pulse fan auto` if anything looks wrong.
 
-Development builds are signed ad hoc, like releases: the daemon accepts writes from administrator accounts.
+The daemon accepts writes from administrator accounts, whatever the build's signature. `scripts/install-check.sh` walks through the service's install, update and migration on a real Mac.
+
+## Signing
+
+Pulse has no Apple Developer ID. The app's service is installed with `SMAppService` and approved once by the user in **System Settings › Login Items**. macOS then pins the exact binary it approved, so that binary, `pulse-launcher`, never changes between releases: it copies the app's `pulsed` into a root-only directory, checks the copy's signature against one pinned certificate, and runs it. An updated `pulsed` runs without a new approval, and nothing else does.
+
+| Build | Signed with | Launcher |
+|---|---|---|
+| Release (`make package`, the release preview) | **Pulse Code Signing**, the maintainer's self-signed certificate | `packaging/launcher/pulse-launcher`, committed, copied as is |
+| Development, after `scripts/signing/make-identity.sh --dev` | **Pulse Development Signing**, made on your Mac (in `~/.config/pulse-signing/dev`) | built on your Mac for that certificate, never committed |
+| Development, without it | ad hoc | none: the app can't install its service |
+
+The scripts are in `scripts/signing/`: `make-identity.sh` creates an identity, `import-identity.sh` loads the release one into a temporary keychain, `build-launcher.sh` builds a launcher, `check-launcher.sh` checks the committed one (CI does on every pull request). Keys never enter the repository: `.gitignore` refuses `*.p12` and keychains.
+
+Rebuilding the release launcher, or changing the certificate, makes every user approve the service again. Do it only on purpose. `build-launcher.sh --check` rebuilds the committed launcher and compares the bytes, with the toolchain and commit recorded in `packaging/launcher/BUILD-INFO`.
+
+### One-time setup (maintainer)
+
+Releases can't be built until this is done: the release preview fails with a message pointing here.
+
+1. Create the release identity, once, on your Mac:
+
+   ```console
+   $ scripts/signing/make-identity.sh --release
+   ```
+
+   It writes `pulse-code-signing.p12`, its password and the public certificate to `~/.config/pulse-signing/release`, and prints the certificate's SHA-1. Back that folder up offline: losing the key means a new launcher, and one more approval for every user.
+2. Add the repository secrets (**Settings › Secrets and variables › Actions**):
+
+   ```console
+   $ gh secret set SIGNING_P12 --repo fstormacq/pulse < <(base64 -i ~/.config/pulse-signing/release/pulse-code-signing.p12)
+   $ gh secret set SIGNING_P12_PASSWORD --repo fstormacq/pulse < ~/.config/pulse-signing/release/pulse-code-signing.password
+   ```
+
+3. Build the release launcher, pinned to that certificate, and commit it in a pull request into `dev`:
+
+   ```console
+   $ scripts/signing/build-launcher.sh --release ~/.config/pulse-signing/release/pulse-code-signing.pem
+   $ git add packaging/launcher && git commit -m "build(release): the stable service launcher"
+   ```
+
+4. Optionally, check a release build locally:
+
+   ```console
+   $ eval "$(SIGNING_P12_PASSWORD="$(cat ~/.config/pulse-signing/release/pulse-code-signing.password)" \
+       scripts/signing/import-identity.sh ~/.config/pulse-signing/release/pulse-code-signing.p12 | sed 's/^/export /')"
+   $ make package VERSION=9.9.9
+   $ security delete-keychain "$PULSE_SIGNING_KEYCHAIN"
+   ```
 
 ## Code style
 
@@ -109,5 +158,5 @@ These settings support the flow above; they are listed here so they can be check
   - `main`: require a pull request with 1 approval from a code owner, resolved conversations, the check *Release preview*, allowed merge method *Merge*; block force pushes and deletion.
   - `dev`: the same, with the checks *Test* and *Pull request title* instead, allowed merge method *Squash*, and branches required to be up to date before merging. The "up to date" rule is what lets nothing run after a merge: the tested code is exactly the code that lands.
   - Both: the maintainer may bypass, for pull requests only, to merge their own pull requests without a second reviewer.
-- **Secrets › Actions**: `TAP_TOKEN`, a fine-grained token with *Contents: read and write* on `fstormacq/homebrew-tap` only, used by the release workflow to update the tap.
+- **Secrets › Actions**: `TAP_TOKEN`, a fine-grained token with *Contents: read and write* on `fstormacq/homebrew-tap` only, used by the release workflow to update the tap. `SIGNING_P12` (the release identity, base64) and `SIGNING_P12_PASSWORD`, used by the release preview to sign the build (see [Signing](#signing)).
 - **CODEOWNERS** (`.github/CODEOWNERS`) requests the maintainer's review on every pull request.

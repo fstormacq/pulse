@@ -739,3 +739,160 @@ macOS n'offre donc **aucun signal fiable**, et sa propre heuristique ne reconna�
   - Pendant l'essai, les profils du popover sont verrouillés, avec un avis « Stress test running » et un bouton Stop. `PulseStore.activate` refuse les changements, et l'automatisation est en pause.
   - Chaque relevé note le profil actif (`StressSample.profile`). Si un autre profil prend la main, sans compter le garde-fou, le moteur arrête l'essai et ne lance pas les profils suivants, puis restaure le profil d'origine. Le résultat est marqué `profileChange` et n'est pas gardé comme référence. Côté CLI, un message l'indique, et le tableau comme le JSON le signalent.
 - **Pour plus tard** : comparer plusieurs courbes depuis l'app (issue GitHub). Changer de courbe en cours d'essai ne les compare pas à conditions égales.
+
+---
+
+## Étapes H et I : rendre vraiment les ventilateurs, installation rassurante (03/12/2026, retours d'utilisateurs)
+
+### Constat
+- **Les ventilateurs ne sont pas rendus.** La README promet « Quitting Pulse, a crash or uninstalling all return the fans to macOS ». C'est faux. Le service `pulsed` (dans `/Library/PrivilegedHelperTools`, lancé par launchd avec `KeepAlive`) pilote seul les ventilateurs, indépendamment de l'app.
+  - Quitter l'app ou la voir planter : la courbe continue (vérifié par toi sur le Mac mini, courbe à 50 %).
+  - `kill -9` du service : les ventilateurs restent figés jusqu'à la relance par launchd.
+  - Pulse mis à la Corbeille, ou `brew uninstall` sans `--zap` : le service continue, même après un redémarrage.
+  - Seuls SIGTERM, `pulse daemon uninstall` et le zap rendent la main, et rien de tout ça n'a été vérifié sur le matériel.
+- **La demande de mot de passe fait peur.** Une capture d'un utilisateur montre la fenêtre de macOS 27 pour `osascript … with administrator privileges` : « Allow administrator access for a script started by "Pulse"? … Apple could not verify this script is free of malware… ».
+  - Cette fenêtre ne se modifie pas, et notre texte `with prompt` n'y apparaît pas.
+  - Notariser l'app ne changerait probablement rien : c'est le script qui n'est pas vérifié, pas l'app.
+
+### Étape H : rendre les ventilateurs (validée)
+- **H1. Un bail entre l'app et le service.** L'app ouverte demande au service de rendre les ventilateurs si sa connexion XPC disparaît, que l'app quitte, plante, soit tuée ou mise à la Corbeille.
+  - Le service passe alors en auto, sans toucher au profil enregistré.
+  - Au relancement, l'app reprend le bail et la courbe revient.
+  - Le CLI seul ne prend jamais de bail : en SSH, la courbe continue comme avant.
+  - Une option *Keep curves when Pulse is closed* existe, désactivée par défaut.
+  - Le mécanisme réutilise celui de la décharge forcée de la batterie (`invalidationHandler`).
+- **H2. Crash du service.** Mesurer combien de temps les ventilateurs restent figés après un `kill -9` et la relance par launchd, puis documenter ce délai.
+- **H3. Désinstallation.**
+  - Corbeille ou `brew uninstall` sans zap : le bail rend les ventilateurs, et la documentation le dit.
+  - Désinstallation depuis les Réglages, le CLI ou le zap : vérification sur le matériel.
+  - Redémarrage sans service : mesurer que le SMC repart en auto.
+  - Nouveau : **Uninstall Pulse completely…** dans les Réglages, après l'étape I parce que ça dépend de la méthode d'autorisation retenue. Une confirmation liste ce qui sera retiré : le service (ventilateurs rendus), `/etc/pulse`, le lien `pulse` s'il pointe vers l'app, les préférences, l'ouverture à la connexion, puis l'app mise à la Corbeille. Une seule autorisation. Si l'app vient de Homebrew, on indique aussi `brew uninstall --zap`.
+- **H4. Tests.**
+  - Tests unitaires avec le faux SMC : bail perdu, reconnexion, CLI sans bail, SIGTERM, désinstallation.
+  - Tests côté app : prise et reprise du bail.
+  - Script matériel `scripts/handback-check.sh` : quitter l'app, `kill -9` de l'app ou du service, désinstallation, avec temps de retour et OK/ÉCHEC.
+  - Autres cas à couvrir :
+    - veille et réveil pendant que l'app est fermée ;
+    - fermeture de session ou deux sessions ouvertes ;
+    - mise à jour du service pendant une courbe ;
+    - l'app qui quitte pendant un stress test ;
+    - un profil changé en SSH pendant le bail ;
+    - le garde-fou qui se déclenche alors que l'app est fermée ;
+    - le redémarrage.
+  - README et aide corrigées pour dire exactement ce qui a été mesuré.
+
+### Étape I : installation sans fenêtre « malware » (validée)
+- **I0. Essai** sur le Mac mini (macOS 27.2.1), avec une capture de chaque fenêtre :
+  1. `SMAppService.daemon` (plist dans `Contents/Library/LaunchDaemons`, approbation dans Réglages Système, sans script). Bonus : mises à jour sans mot de passe, service désactivé avec l'app. Risque : refusé pour une app signée ad hoc.
+  2. Authorization Services (« Pulse veut apporter des modifications »). Risque : API dépréciée.
+  3. `osascript` actuel, en repli : vérifier si `with prompt` a encore un effet.
+
+  → Choix par toi sur captures.
+- **I1.** La méthode retenue derrière `ServiceInstaller` (installation, mise à jour, désinstallation), avec migration propre de l'ancien emplacement.
+- **I2.** Une fenêtre Pulse avant la demande système, dans tous les cas : pourquoi l'accès administrateur, ce qui est installé et ce que le service ne fait pas, la fenêtre exacte qui va suivre, et comment tout retirer.
+- **I3.** README et aide : « What macOS will show you ».
+- **I4.** Tests : tous les chemins passent par la nouvelle méthode (plus d'`osascript`), *Annuler* ne déclenche rien, migration, snapshots clair et sombre. Toi, tu regardes une fois la vraie séquence.
+
+### Organisation
+- Deux agents en parallèle, chacun dans son worktree et sur sa branche depuis `dev` :
+  - H1, H2 et H4 sur `fix/…` ;
+  - l'essai I0 sur `chore/…`, sans PR tant que tu n'as pas choisi.
+- Une PR par changement vers `dev`, squash, titre Conventional Commits.
+- Les commandes `sudo` et les vérifications à l'œil (fenêtres système) passent par toi.
+- Ordre : H1, H2 et H4 en même temps que I0 ; puis I1 et I2 ; puis H3 (désinstallation complète) ; puis I3.
+
+### 03/12/2026 : étape H vérifiée sur le Mac mini (PR #27)
+- **`scripts/handback-check.sh`**, Mac mini M4, macOS 27.2.1, service de développement :
+
+  | Scénario | Ventilateurs rendus à macOS | Courbe de retour |
+  |---|---|---|
+  | quitter Pulse | 0,9 s | 1,8 s après la réouverture |
+  | `kill -9` de Pulse | 0,8 s | 1,7 s après la réouverture |
+  | `kill -9` du service, Pulse ouvert | – | 1,5 s |
+  | `kill -9` du service, Pulse fermé | 0,3 s | – |
+  | désinstallation | 0,5 s | – |
+
+  Le scénario « `kill -9` du service, Pulse fermé » donnait 7,4 s avant `ThrottleInterval = 2`.
+- **Campagne** (`hardware-campaign.sh 5 6 11`) : tout réussit.
+- **Premier essai faussé** : le script prenait le `pulse` 1.2.0 de Homebrew, premier dans le PATH. Il utilise maintenant le CLI de l'app testée et vérifie les versions.
+- **Ajouts** :
+  - `pulse fan follow-app on|off` ;
+  - le profil d'origine remis après un crash pendant un stress test (`restore_profile`).
+
+### 03/12/2026 : essai I0, méthode d'installation
+- **`osascript`** : ta capture est confirmée, et le texte `with prompt` n'apparaît nulle part. Abandonné.
+- **Authorization Services** : « Allow administrator access for "Pulse"? … Apple could not verify this app is free of malware ». La phrase reste.
+- **`SMAppService.daemon`** :
+  - Ce qui marche :
+    - notification « App Background Activity », puis Réglages Système › Ouverture avec le nom et l'icône de l'app ;
+    - Touch ID (« Login Items is trying to modify your system settings »), sans aucune mention de malware ;
+    - le service tourne en root ;
+    - mettre l'app à la Corbeille arrête le service ;
+    - désinstaller ne demande pas de mot de passe.
+  - Le problème : **toute mise à jour du binaire casse le service** (`spawn failed`, exit 78, « needs LWCR update »), alors que le statut affiche encore `enabled`. C'est vrai en ad hoc **comme avec un certificat auto-signé stable**. Désenregistrer puis réenregistrer redemande aussi l'approbation.
+- **Décision (toi)** : pas de compte Apple Developer.
+- **Suite proposée** : un lanceur minuscule, enregistré par SMAppService, dont le binaire ne change jamais entre deux versions. Il vérifie la signature de `pulsed` (certificat auto-signé épinglé) puis le lance. Une approbation par Touch ID, une seule fois. À valider par un essai (I0b).
+
+### 03/12/2026 : essai I0b, le lanceur stable est validé
+- **Principe.** `SMAppService` enregistre un lanceur minuscule dont les octets ne changent jamais.
+  - En root, il copie le service de l'app dans un dossier root (0700), vérifie **la copie** (certificat auto-signé épinglé, validation stricte), puis l'exécute (`execv`).
+  - Comme c'est la copie qui est vérifiée puis exécutée, le service ne peut pas être remplacé entre la vérification et le lancement.
+- **Résultats sur le Mac mini** :
+  - approbation par Touch ID, une seule fois, puis le service tourne en root ;
+  - **l'app entière reconstruite en v2** (service, Info.plist et signature de l'app changés, lanceur identique) : **v2 tourne sans nouvelle approbation** ;
+  - une nouvelle date de modification sur le lanceur ne change rien ;
+  - un service corrompu est refusé (-67061), un service signé ad hoc aussi (-67050) ;
+  - une bonne version installée ensuite repart normalement.
+- **Décision** : on adopte `SMAppService` avec le lanceur stable.
+
+## Étape I1 : installation par SMAppService et lanceur stable (plan détaillé)
+1. **Signature.**
+   - Un certificat auto-signé « Pulse Code Signing », créé une fois par toi avec un script fourni (`scripts/signing/make-identity.sh`).
+   - La clé `.p12` est gardée dans un secret GitHub (`SIGNING_P12`, `SIGNING_P12_PASSWORD`), avec une sauvegarde hors ligne chez toi.
+   - `build-app.sh` signe `pulsed` (et le CLI) avec ce certificat quand il est disponible, sinon en ad hoc. Les builds de développement sans clé utilisent un certificat de dev local.
+2. **Lanceur** (`pulse-launcher`, en C ou en Swift minimal) :
+   - il épingle le certificat ;
+   - son binaire signé est committé, avec son sha256 ;
+   - la release le copie tel quel, et la CI vérifie l'empreinte ;
+   - il n'est reconstruit que volontairement, ce qui coûte une approbation par utilisateur.
+3. **App** :
+   - `ServiceInstaller` utilise `SMAppService.daemon` (plist dans `Contents/Library/LaunchDaemons`, `BundleProgram` = le lanceur) ;
+   - les états suivis sont `notRegistered`, `requiresApproval` (avec un bouton vers Réglages Système) et `enabled` ;
+   - plus aucun `osascript` pour le service.
+4. **Migration** de l'ancien service (`/Library/PrivilegedHelperTools` + `/Library/LaunchDaemons`) :
+   - le nouveau service, une fois root, rend les ventilateurs, décharge l'ancien job et supprime ses fichiers ;
+   - le label est nouveau, pour qu'il n'y ait jamais de conflit de nom Mach ;
+   - la configuration `/etc/pulse` est conservée.
+5. **CLI seul (`pulse-cli`)** : il garde `sudo pulse daemon install`. Les deux chemins se détectent, et `pulse doctor` indique lequel est actif.
+6. **I2. Une fenêtre Pulse avant l'approbation** : pourquoi, ce qui est installé, la notification et Touch ID qui vont suivre, et comment tout retirer.
+7. **Tests** :
+   - unitaires : états de `SMAppService` simulés, migration, détection des deux installations, plus aucun `osascript` ;
+   - snapshots en clair et en sombre ;
+   - campagne matériel : installation, mise à jour sans réapprobation, retour des ventilateurs à macOS (`handback-check.sh`), migration depuis la 1.2.0.
+8. **Ensuite** : H3 (*Uninstall Pulse completely…*, avec `unregister()` sans mot de passe et `/etc/pulse` retiré par le service lui-même), puis I3 (documentation).
+
+### 03/12/2026 : I1, I2, H3 et I3 dans la PR #29
+- **I1/I2 (agent)** :
+  - le lanceur stable et la signature par certificat (release dans la CI, développement en local) ;
+  - `SMAppService` avec un nouveau label `com.stormacq.pulse.service` ;
+  - la migration de l'ancien service au démarrage du nouveau ;
+  - le redémarrage après une mise à jour, par XPC (`restartService`) ;
+  - le lien `pulse` créé par le service ;
+  - la fenêtre d'explication en trois variantes ;
+  - plus aucun `osascript`.
+- **Corrigé ensuite** :
+  - le test du lanceur échouait en CI : `/bin/ls` est universel et l'octet corrompu tombait entre deux architectures. Le test travaille maintenant sur une copie réduite à une architecture ;
+  - la fenêtre de migration s'ouvre **une fois** d'elle-même pour une ancienne installation, puis l'avis du popover reste (ta décision).
+- **H3, *Uninstall Pulse Completely…*** :
+  - nouvelle méthode XPC `removePulse` : le service rend les ventilateurs, puis supprime `/etc/pulse`, le lien `pulse` (seulement s'il pointe vers une app), sa copie de `pulsed`, et une installation classique avec son job ;
+  - ensuite l'app désenregistre le service (sans mot de passe), coupe l'ouverture à la connexion, efface ses préférences, se met à la Corbeille et quitte ;
+  - si le service ne peut pas le faire, l'app copie les commandes Terminal restantes.
+- **I3** : README (« What macOS will show you », désinstallation) et aide (« The service and macOS »).
+- **Validation** :
+  - 344 tests dans le package principal et 148 dans l'app, tous passent ;
+  - PulseBench : phases fermées entre 0,43 et 0,79 % ;
+  - snapshots relus en clair et en sombre.
+- **Reste pour toi** :
+  - la mise en place unique du certificat de release ;
+  - `scripts/install-check.sh` sur le Mac mini ;
+  - un tour dans la version de test.

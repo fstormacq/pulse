@@ -684,7 +684,7 @@ final class PulseFanCurveTests: XCTestCase {
     }
 }
 
-private final class TestClock: @unchecked Sendable {
+final class TestClock: @unchecked Sendable {
     private let lock = NSLock()
     private var current = Date(timeIntervalSinceReferenceDate: 800_000_000)
     var date: Date { lock.withLock { current } }
@@ -693,7 +693,7 @@ private final class TestClock: @unchecked Sendable {
 
 /// Minimal SMC fake: stores written bytes, reports 1-byte keys as ui8 and 4-byte
 /// keys as little-endian floats, like Apple Silicon fan and temperature keys.
-private final class PulseFakeSMC: SMCWriteBackend, @unchecked Sendable {
+final class PulseFakeSMC: SMCWriteBackend, @unchecked Sendable {
     private let lock = NSLock()
     private var stored: [String: [UInt8]] = [:]
     var values: [String: [UInt8]] {

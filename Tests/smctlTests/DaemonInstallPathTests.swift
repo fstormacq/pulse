@@ -76,6 +76,9 @@ final class DaemonInstallPathTests: XCTestCase {
         let plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
         XCTAssertEqual(plist["ProgramArguments"] as? [String], [ProductIdentity.installedHelperPath])
         XCTAssertEqual(plist["KeepAlive"] as? Bool, true)
+        // launchd's default is 10 s: fans stay where a killed daemon left them
+        // until the next one starts.
+        XCTAssertEqual(plist["ThrottleInterval"] as? Int, 2)
     }
 
     func testResolvesSmctldNextToExecutable() {

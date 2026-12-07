@@ -20,8 +20,8 @@ Where the code of each part of Pulse lives, why it is split that way, and how to
 
 Three programs, one source of truth:
 
-- **`pulsed`** is the only process that writes to the hardware. It runs as root, from a copy in `/Library/PrivilegedHelperTools/` that launchd keeps alive. It reads the sensors on a timer, runs the active fan curve, writes the fans, and enforces the safety guard. It owns `/etc/pulse/config.toml`.
-- **`pulse`** (the CLI) and **Pulse.app** are clients. They ask the daemon over XPC (mach service `com.stormacq.pulse.daemon`) and never write to the SMC themselves. Without a daemon, the app falls back to reading the sensors directly, read-only, which needs no privileges.
+- **`pulsed`** is the only process that writes to the hardware. It runs as root, kept alive by launchd, installed one of two ways (see [Installing the service](#installing-the-service)). It reads the sensors on a timer, runs the active fan curve, writes the fans, and enforces the safety guard. It owns `/etc/pulse/config.toml`.
+- **`pulse`** (the CLI) and **Pulse.app** are clients. They ask the daemon over XPC (mach service `com.stormacq.pulse.service` for the app's install, `com.stormacq.pulse.daemon` for the classic one) and never write to the SMC themselves. Without a daemon, the app falls back to reading the sensors directly, read-only, which needs no privileges.
 - **The config file** is the single source of truth for curves and settings. The app and the CLI change it through the daemon, which validates every change before saving it. A user can also edit it by hand or over SSH.
 
 Why a root daemon: writing to the SMC needs root, and a fan left in manual mode by a crashed process would stay there. A small root service that launchd restarts, that hands the fans back to macOS on every exit path, and that validates every request is the smallest privileged surface.
@@ -47,6 +47,15 @@ Modules are listed from the bottom of the dependency graph to the top.
 | `PulseVersion.swift` | The version, `0.0.0-dev` in the repository. `scripts/set-version.sh` writes the real one for a release build. |
 
 **Why**: smctl's code refers to these constants instead of literals, so Pulse could rename everything (smctl → pulse, `dev.smctl.*` → `com.stormacq.pulse.*`) by editing one file.
+
+### `PulseLauncherCore` and `pulse-launcher`: the stable launcher
+
+| File | What |
+|---|---|
+| `PulseLauncherCore/Launcher.swift` | Copies `pulsed` out of the app into a root-only directory (0700, checked for owner, mode and links), checks the copy's signature against the pinned requirement (strict, every architecture), and returns it for `execv`. No dependency but the system. |
+| `pulse-launcher/main.swift`, `LauncherPin.swift` | The program `SMAppService` runs: the plan from `ProductIdentity`, logging (`os_log`, category `launcher`), `execv`. Not root: a dry run, used by `build-app.sh`. `LauncherPin` holds a placeholder that refuses everything; `scripts/signing/build-launcher.sh` writes the certificate's hash instead. |
+
+**Why**: macOS pins the cdhash of the program it approved, and Pulse has no Team ID for a stabler requirement. Any change to that program means a new approval for every user. The launcher is that program, and it never changes: the committed binary (`packaging/launcher`) is copied into every release as is. See [Installing the service](#installing-the-service).
 
 ### `SMCCore`: talking to the hardware
 
@@ -92,6 +101,7 @@ Every method takes and returns JSON-encoded `Data` (`SMCtlProtocolCoding`), so a
 | `PulseMemory.swift` | Memory, swap and memory pressure (`host_statistics64`, `vm.swapusage`, `kern.memorystatus_vm_pressure_level`). No privileges needed, so the app and `pulse status` read them directly, without the daemon. |
 | `PulseStress.swift` | The stress test engine (CPU and Metal load, sampling, summary), used by `pulse fan stress` and the app. |
 | `PulseUpdates.swift` | `InstallChannel` (cask, formula, download, source) and `DaemonUpdateDecision` (when to replace the daemon). |
+| `DaemonEndpoint.swift` | Which install a client talks to (the app's service when launchd has it loaded, else the classic one), `DaemonInstallations` (what is installed, for `doctor`, `daemon status` and `daemon install`), and `LaunchdJobInfo` (`launchctl print`, to explain a service that does not answer). |
 
 **Why**: everything the CLI and the app both need, so they behave the same.
 
@@ -102,11 +112,15 @@ Every method takes and returns JSON-encoded `Data` (`SMCtlProtocolCoding`), so a
 | `Daemon.swift` (smctl) | `SmctlDaemon`: config loading and atomic saving, timers, sleep and wake, battery policy, the XPC listener and `XPCService`, write authorization. |
 | `PulseFanCurves.swift` | Pulse's fan curve runtime: compiling shapes, running the active curve at each read, the write dead band, handing fans back to macOS at 0 %, telemetry, and the Pulse XPC methods. |
 | `PulseSampling.swift` | The configurable sensor interval (1–5 s, slower on battery, every second near the safety ceiling). |
-| `CodeSignPolicy.swift` | Client authorization: same Team ID for Developer ID builds; for ad hoc builds (Pulse's case), writes are allowed to root and administrator accounts. |
+| `PulseFanLease.swift` | The app's fan lease: curves pause (fans back to macOS, saved profile kept) when the last app holding a lease disconnects, and at start until the app reconnects, when `[fan] follow_app` is set (`pulse fan follow-app`). Also puts back the profile a stress test replaced when its connection ends or at start (`[fan] restore_profile`). |
+| `PulseAppService.swift` | The app's service: removes the classic install when it starts (`ClassicInstallMigration`), restarts on request after an app update (`restartService`), links `/usr/local/bin/pulse` to the app's CLI (`installCommandLineTool`). |
+| `CodeSignPolicy.swift` | Client authorization: same Team ID for Developer ID builds; without a Team ID (Pulse's case, self-signed or ad hoc), writes are allowed to root and administrator accounts. |
 | `Alerting.swift`, `PowerSourceTimeEstimate.swift`, `SentryReporting.swift` | smctl's alerts, battery estimates and optional crash reporting (off without a DSN). |
-| `smctld/main.swift` | A logic-free entry point that starts `SmctlDaemon`. |
+| `smctld/main.swift` | A logic-free entry point: decides the install kind from its arguments, removes a classic install first if it is the app's service, then starts `SmctlDaemon` and listens on that kind's mach service. |
 
-At every sensor read, the daemon: reads a snapshot → checks the safety guard → runs the active curve for each fan (`FanCurveEngine`) → writes a fan only when the target moved enough (the dead band) or macOS took the fan back. Exiting, crashing or being uninstalled hands the fans back to macOS (exit hooks, reconciliation at start).
+At every sensor read, the daemon: reads a snapshot → checks the safety guard → runs the active curve for each fan (`FanCurveEngine`) → writes a fan only when the target moved enough (the dead band) or macOS took the fan back. Stopping or being uninstalled hands the fans back to macOS (SIGTERM hook); after a crash, launchd restarts the daemon and the reconciliation at start hands back any fan left in manual mode that no curve should drive.
+
+**The fan lease.** The app, while it runs, holds a lease over its XPC connection (`setFanLease`). When the connection ends, whatever the cause (quit, crash, `kill -9`, the app trashed), the daemon's `invalidationHandler` drops the lease, and when no holder is left it hands every fan back to macOS without touching the saved profile: the pause is the runtime override `runtimeFanProfile = "auto"`. Taking the lease again resumes the curve. Telemetry reports the lease per connection (`TelemetryDTO.fanLease`), so the app notices a new connection (daemon restarted or upgraded) and takes it again; an older daemon has no `fanLease`, and the app then never sends the method. The CLI never takes a lease, and with *Keep curves running when Pulse is closed* the app gives it up (`follow_app = false`): curves then run without the app, as before.
 
 ### `smctl`: the CLI (`pulse`)
 
@@ -115,10 +129,10 @@ At every sensor read, the daemon: reads a snapshot → checks the safety guard �
 | `SMCtl.swift` (smctl) | The command tree (ArgumentParser), smctl's commands, `daemon install|uninstall|restart|status|logs`, and `main()`, which installs the daemon auto-update hook. |
 | `PulseCommands.swift` | `pulse status`, `pulse fan curve …`, `pulse fan interval`, `pulse fan stress`. |
 | `DoctorCommand.swift` | `pulse doctor`: the diagnostic report for bug reports. |
-| `DaemonAutoUpdate.swift` | Replaces an older daemon through `sudo` on the first command in a terminal. |
+| `DaemonAutoUpdate.swift` | Replaces an older classic daemon through `sudo` on the first command in a terminal. Never the app's service: the app restarts it itself. |
 | `Display.swift` | smctl's display control (DDC), with the C helpers in `Sources/DisplayDDC`. |
 
-`pulse daemon install` copies the `pulsed` found next to the CLI (following symlinks, so Homebrew's `bin` and the app's `Contents/Helpers` both work) into `/Library/PrivilegedHelperTools/` and registers the LaunchDaemon.
+`pulse daemon install` copies the `pulsed` found next to the CLI (following symlinks, so Homebrew's `bin` and the app's `Contents/Helpers` both work) into `/Library/PrivilegedHelperTools/` and registers the LaunchDaemon. It refuses while the app's service is loaded. The hidden `pulse daemon plist [--app-service]` prints either install's property list; `build-app.sh` uses it.
 
 ## App package: `App/Sources/`
 
@@ -137,13 +151,14 @@ At every sensor read, the daemon: reads a snapshot → checks the safety guard �
 | `PulseStore.swift` | The app's state: polls the daemon at its sensor interval, keeps a short history, exposes profiles, runs user actions. Observable, main actor; blocking calls run detached. |
 | `PulseService.swift` | The `PulseService` protocol: `DaemonPulseService` (XPC) and `DirectSensorService` (read-only fallback). |
 | `SampleService.swift` | An in-memory `PulseService` with Mac mini readings, for tests, previews and snapshots. |
-| `UpdateCenter.swift` | New releases and the daemon's version after an upgrade (automatic replacement behind the password prompt). |
-| `ServiceInstaller.swift` | Installs or removes the daemon and the CLI link with the bundled helpers, behind the macOS administrator prompt; launch at login. |
+| `UpdateCenter.swift` | New releases, and the app's service after an upgrade: when it runs another version than this copy of Pulse, the app asks it to restart, once, without a prompt. |
+| `ServiceInstaller.swift` | `ServiceRegistrar`, the protocol over `SMAppService.daemon` (faked in tests and snapshots), the bundled helpers, the `pulse` link, launch at login. |
+| `ServiceSetup.swift` | The service's status as the user sees it (`ServiceStatus`: not installed, waiting for approval, starting, not responding, running), and the actions: install or move after an explanation, approve again, uninstall, restart, link the `pulse` command through the service. |
 | `CurveDraft.swift`, `CurveEditorModel.swift`, `CurvePreview.swift`, `CurveNaming.swift`, `CurveSummary.swift`, `FanRangeNote.swift` | The curve editor: an editable copy of a curve with undo, chart interactions, the live preview computed with `PolicyEngine`, names and plain-language summaries. |
 | `Automation.swift`, `AutomationController.swift` | Rules that switch the profile (apps open, Low Power Mode, battery, adapter) and the system signals they watch. |
 | `SafetyAlerts.swift` | Notifications when the safety guard engages and releases. |
 | `StressTest.swift` | The stress test sheet's model and the previous run per curve. |
-| `AppSettings.swift`, `SettingsNavigation.swift`, `ActivationGuard.swift` | Menu bar preferences, settings navigation, keeping the window in front after the password prompt. |
+| `AppSettings.swift`, `SettingsNavigation.swift` | Menu bar preferences, settings navigation. |
 
 ### `PulseUI/Views` and the menu bar
 
@@ -155,8 +170,25 @@ At every sensor read, the daemon: reads a snapshot → checks the safety guard �
 | `SettingsView.swift` | The settings window and its panes: General, Curves, Automation, Service, About. |
 | `CurvesSettings.swift`, `CurveEditor.swift`, `CurvesChart.swift`, `CurveSettingsForm.swift`, `InfoButton.swift` | The Curves pane and editor. |
 | `AutomationSettings.swift`, `SamplingSettings.swift`, `StressTestSheet.swift` | Other panes and sheets. |
+| `ServiceExplainer.swift` | The window shown before macOS is asked anything: why the service needs approval, what it does, what macOS shows next, how to remove it. Continue or Cancel. |
 
 **Performance rule**: views read only what they show, the store assigns a property only when its value changed, and closed windows release their views. `PulseBench` checks all three.
+
+## Installing the service
+
+Two installs exist, with their own launchd labels and mach services, so they never collide:
+
+| | Pulse.app's service | Classic |
+|---|---|---|
+| Installed by | `SMAppService.daemon` (`ServiceSetup`), approved once in System Settings › Login Items | `sudo pulse daemon install` (the `pulse-cli` formula; Pulse.app up to 1.2) |
+| Label and mach service | `com.stormacq.pulse.service` | `com.stormacq.pulse.daemon` |
+| Runs | `Contents/MacOS/pulse-launcher`, which checks and `execv`s a copy of `Contents/Helpers/pulsed` in `/Library/PrivilegedHelperTools/com.stormacq.pulse.service/` | `/Library/PrivilegedHelperTools/com.stormacq.pulse.daemon` |
+| Updated by | the app: it asks the service to restart (`restartService`), launchd starts the launcher again, which runs the new `pulsed`. No password, no new approval. | the CLI (`DaemonAutoUpdate`, through `sudo`) |
+| Removed by | **Settings › Service › Uninstall…** (`unregister`, no password), or trashing the app | `sudo pulse daemon uninstall` |
+
+Clients connect to the app's service when launchd has it loaded, otherwise to the classic one (`DaemonEndpoint`). Only one runs at a time: the app's service, when it starts as root and before it touches the SMC, boots the classic job out (which hands the fans back on SIGTERM) and deletes its files, keeping `/etc/pulse`; `pulse daemon install` refuses while the app's service is loaded. An app that finds a classic daemon offers to move it (one approval).
+
+macOS pins the launcher's cdhash: if it changes, the service stops with `spawn failed` (exit 78, "needs LWCR update") while `SMAppService` still says enabled. The app shows that as *not responding* and offers to approve it again (unregister, then register). That is why the launcher is committed and never rebuilt by accident. Signing is in [CONTRIBUTING.md](../CONTRIBUTING.md#signing).
 
 ## Configuration
 
@@ -170,7 +202,8 @@ At every sensor read, the daemon: reads a snapshot → checks the safety guard �
 | `Tests/SMCCoreTests` | Decoding, struct layout, write retries, fan unlock and the `Ftst` gate, on fake backends. |
 | `Tests/SMCtlDaemonCoreTests` | The daemon on a fake SMC: curves, persistence, safety guard, config compatibility. |
 | `Tests/SMCtlProtocolTests` | DTO compatibility between versions, version comparison. |
-| `Tests/SMCtlClientTests` | Client coding, stress test summary, sensor groups, update decisions. |
+| `Tests/SMCtlClientTests` | Client coding, stress test summary, sensor groups, update decisions, which install to talk to. |
+| `Tests/PulseLauncherCoreTests` | The launcher's checks without root: an Apple-signed binary stands in for `pulsed`, with requirements it does or does not satisfy, corrupted copies, links, open directories. |
 | `Tests/smctlTests` | CLI output and options, `doctor`, install paths, the daemon auto-update rules. |
 | `App/Tests/PulseUITests` | Store, editor, automation, updates, notices, help document, on `SampleService`. |
 
@@ -181,7 +214,8 @@ At every sensor read, the daemon: reads a snapshot → checks the safety guard �
 | Path | What |
 |---|---|
 | `Makefile` | Entry points: `build`, `test`, `app`, `package`, `next-version`, `notes`, `tap`, `release`. `make help` lists them. |
-| `scripts/build-app.sh` | Builds `dist/Pulse.app`: the app with `pulse` and `pulsed` in `Contents/Helpers`, signed ad hoc. |
+| `scripts/build-app.sh` | Builds `dist/Pulse.app`: the app with `pulse` and `pulsed` in `Contents/Helpers`, the launcher and the service's property list, signed with the release or development certificate (ad hoc without one, and then without the service). |
+| `scripts/signing/`, `packaging/launcher/` | The signing identities, the launcher's build and check, and the committed release launcher (see [CONTRIBUTING.md](../CONTRIBUTING.md#signing)). |
 | `scripts/set-version.sh`, `scripts/next-version.sh`, `scripts/release-notes.sh` | The version for a build, the next version from the commits, the release notes. |
 | `scripts/package.sh` | The release assets and their checksums in `dist/release/`. |
 | `scripts/readme-images.sh` (`make readme-images`) | Regenerates the README's screenshots, light and dark, from `PulseSnapshots`, and checks that each has both versions. |
@@ -190,9 +224,9 @@ At every sensor read, the daemon: reads a snapshot → checks the safety guard �
 | `.github/workflows/pr-title.yml` | Pull requests into `dev`: checks that the title follows the commit convention. |
 | `.github/workflows/pr-main.yml` | Pull requests from `dev` into `main`: builds the release assets once, as a preview. |
 | `.github/workflows/release.yml` | Every push to `main`: publishes the preview's assets and updates the tap, without rebuilding. |
-| `scripts/hardware-campaign.sh`, `scripts/campaign/`, `scripts/test-safety-notification.sh`, `scripts/gamemode-probe.sh` | Hardware tests and probes, run by hand on a real Mac. |
+| `scripts/hardware-campaign.sh`, `scripts/handback-check.sh`, `scripts/install-check.sh`, `scripts/campaign/`, `scripts/test-safety-notification.sh`, `scripts/gamemode-probe.sh` | Hardware tests and probes, run by hand on a real Mac. |
 
-Pulse is signed ad hoc, without an Apple Developer account. The Homebrew cask removes the quarantine attribute after installing, so Gatekeeper does not block the app. The daemon runs from a root-owned copy that no upgrade replaces, which is why the app and the CLI replace it themselves after an upgrade (`UpdateCenter`, `DaemonAutoUpdate`).
+Pulse is signed with a self-signed certificate, without an Apple Developer account, and is not notarized. The Homebrew cask removes the quarantine attribute after installing, so Gatekeeper does not block the app. The running daemon keeps the `pulsed` it started with, which is why the app restarts its service after an upgrade (`UpdateCenter`) and the CLI replaces a classic one (`DaemonAutoUpdate`).
 
 ## How to…
 

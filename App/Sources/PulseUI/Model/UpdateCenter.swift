@@ -6,20 +6,22 @@ import SMCtlProtocol
 
 /// New releases, and the fan control service after an upgrade.
 ///
-/// An upgrade (Homebrew or a download) replaces Pulse.app, but the daemon runs
-/// from a root-owned copy that no upgrade touches. When the running daemon is an
-/// older release than the app, the app installs its own `pulsed` over it, once,
-/// behind the macOS password prompt. If the prompt is cancelled or the install
-/// fails, the popover offers to try again.
+/// An upgrade (Homebrew or a download) replaces Pulse.app, but the running
+/// service keeps the `pulsed` it started with. When the app's service runs
+/// another version than the app, the app asks it to restart, once: launchd
+/// starts it again through the launcher, which runs the new `pulsed`. No
+/// password and no new approval. If the restart fails, the popover offers to
+/// try again. Only for the service of this very copy of Pulse; a classic
+/// install is `ServiceSetup`'s (it moves to the app's service).
 @MainActor
 @Observable
 public final class UpdateCenter {
     public enum ServiceState: Equatable, Sendable {
         /// The daemon runs this app's version, or there is nothing to compare.
         case current
-        /// The password prompt is open, or the install is running.
+        /// The service is restarting with this app's version.
         case updating(installed: String, available: String)
-        /// The daemon is older; the automatic update was cancelled or failed.
+        /// The service runs another version; the restart failed or did not take.
         case outdated(installed: String, available: String, error: String?)
     }
 
@@ -30,12 +32,16 @@ public final class UpdateCenter {
     public private(set) var availableVersion: String?
     public let channel: InstallChannel
     public let appVersion: String
+    /// This copy of Pulse: only its own service is restarted.
+    public let bundlePath: String
 
-    @ObservationIgnored private let installer: @Sendable (_ prompt: String) throws -> Bool
+    @ObservationIgnored private let restarter: @Sendable () throws -> Void
     @ObservationIgnored private let fetchLatest: @Sendable () async -> String?
     @ObservationIgnored private let defaults: UserDefaults
-    /// Daemon versions already replaced (or tried) during this run: one prompt each.
+    /// Daemon versions already restarted (or tried) during this run: one try each.
     @ObservationIgnored private var attempted: Set<String> = []
+    /// When the last restart was asked, to wait for the new version to answer.
+    @ObservationIgnored private var restartedAt: Date?
     @ObservationIgnored private var latestKnown: String?
     @ObservationIgnored private var lastOwnCheck: Date?
     @ObservationIgnored private var checking = false
@@ -45,47 +51,47 @@ public final class UpdateCenter {
     static let dismissedKey = "dismissedUpdateVersion"
     /// Without a daemon (monitoring only) the app asks GitHub itself, at most this often.
     static let ownCheckInterval: TimeInterval = 24 * 60 * 60
+    /// How long a restarted service may take to answer with the new version.
+    static let restartGrace: TimeInterval = 20
 
     public init(
         appVersion: String = ProductIdentity.version,
+        bundlePath: String = Bundle.main.bundlePath,
         channel: InstallChannel,
         defaults: UserDefaults = .standard,
-        installer: @escaping @Sendable (_ prompt: String) throws -> Bool,
+        restarter: @escaping @Sendable () throws -> Void,
         fetchLatest: @escaping @Sendable () async -> String?
     ) {
         self.appVersion = appVersion
+        self.bundlePath = bundlePath
         self.channel = channel
         self.defaults = defaults
-        self.installer = installer
+        self.restarter = restarter
         self.fetchLatest = fetchLatest
     }
 
-    /// The app's own: installs the bundled daemon and asks GitHub for releases.
-    public static func live() -> UpdateCenter {
+    /// The app's own: restarts its service through `service` and asks GitHub for releases.
+    public static func live(service: any PulseService) -> UpdateCenter {
         UpdateCenter(
             channel: .detect(executablePath: Bundle.main.executablePath ?? Bundle.main.bundlePath),
-            installer: { prompt in
-                guard ServiceInstaller.helpersAvailable else {
-                    throw InstallerError("The bundled \(ProductIdentity.daemonName) was not found in \(ServiceInstaller.helpersDirectory.path).")
-                }
-                return try ServiceInstaller.installDaemon(prompt: prompt)
-            },
+            restarter: { try service.restartService() },
             fetchLatest: { await latestRelease() }
         )
     }
 
-    /// Never prompts and never goes online: previews, snapshots and tests.
+    /// Never restarts anything and never goes online: previews, snapshots and tests.
     public static func inert(appVersion: String = ProductIdentity.version) -> UpdateCenter {
-        UpdateCenter(appVersion: appVersion, channel: .download, defaults: UserDefaults(suiteName: "pulse-inert-updates") ?? .standard,
-                     installer: { _ in false }, fetchLatest: { nil })
+        UpdateCenter(appVersion: appVersion, bundlePath: "", channel: .download,
+                     defaults: UserDefaults(suiteName: "pulse-inert-updates") ?? .standard,
+                     restarter: {}, fetchLatest: { nil })
     }
 
     // MARK: Polling
 
     /// Called by the store after each poll: `daemonVersion` is nil without a daemon.
-    func observe(daemonVersion: String?, latestFromDaemon: String?, now: Date = Date()) {
+    func observe(daemonVersion: String?, service: DaemonServiceDTO? = nil, latestFromDaemon: String?, now: Date = Date()) {
         if let daemonVersion {
-            observeService(daemonVersion: daemonVersion)
+            observeService(daemonVersion: daemonVersion, service: service, now: now)
         }
         if let latestFromDaemon {
             latestKnown = latestFromDaemon
@@ -102,25 +108,38 @@ public final class UpdateCenter {
         updateAvailableVersion()
     }
 
-    private func observeService(daemonVersion: String) {
-        if case .updating = service { return }
-        guard case .update(let installed, let available) = DaemonUpdateDecision.decide(daemon: daemonVersion, client: appVersion) else {
+    /// Whether `service` was started from this copy of Pulse.
+    func isOwnService(_ service: DaemonServiceDTO?) -> Bool {
+        guard let service, service.kind == .app, let path = service.appBundlePath, !bundlePath.isEmpty else { return false }
+        return URL(fileURLWithPath: path).standardizedFileURL.path == URL(fileURLWithPath: bundlePath).standardizedFileURL.path
+    }
+
+    private func observeService(daemonVersion: String, service running: DaemonServiceDTO?, now: Date) {
+        guard isOwnService(running), daemonVersion != appVersion else {
+            restartedAt = nil
             if service != .current { service = .current }
             return
         }
-        if attempted.insert(installed).inserted {
-            replaceService(installed: installed, available: available)
+        if case .updating = service {
+            // The old version can still answer for a moment before it exits.
+            guard let restartedAt, now.timeIntervalSince(restartedAt) > Self.restartGrace else { return }
+            service = .outdated(installed: daemonVersion, available: appVersion,
+                                error: "It still runs \(daemonVersion) after a restart.")
+            return
+        }
+        if attempted.insert(daemonVersion).inserted {
+            restartService(installed: daemonVersion, now: now)
         } else if service == .current {
-            service = .outdated(installed: installed, available: available, error: nil)
+            service = .outdated(installed: daemonVersion, available: appVersion, error: nil)
         }
     }
 
     // MARK: Actions
 
-    /// The popover's "Update…" after a cancelled or failed automatic update.
+    /// The popover's "Restart Service" after a failed automatic restart.
     public func updateService() {
-        guard case .outdated(let installed, let available, _) = service else { return }
-        replaceService(installed: installed, available: available)
+        guard case .outdated(let installed, _, _) = service else { return }
+        restartService(installed: installed, now: Date())
     }
 
     /// Hides the "new version" notice until a newer release comes out.
@@ -130,19 +149,19 @@ public final class UpdateCenter {
         updateAvailableVersion()
     }
 
-    private func replaceService(installed: String, available: String) {
+    private func restartService(installed: String, now: Date) {
+        let available = appVersion
         service = .updating(installed: installed, available: available)
-        let installer = self.installer
-        let prompt = "Pulse was updated to \(available). Enter your password to update its fan control service too (\(installed) is running)."
+        restartedAt = now
+        let restarter = self.restarter
         Task {
-            let result = await Task.detached { Result { try installer(prompt) } }.value
+            let result = await Task.detached { Result { try restarter() } }.value
             switch result {
-            case .success(true):
-                service = .current
+            case .success:
+                // Stays `.updating` until a poll shows the new version.
                 await onServiceUpdated?()
-            case .success(false):
-                service = .outdated(installed: installed, available: available, error: nil)
             case .failure(let error):
+                restartedAt = nil
                 service = .outdated(installed: installed, available: available, error: error.localizedDescription)
             }
         }

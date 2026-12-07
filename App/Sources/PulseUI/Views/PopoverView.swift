@@ -50,24 +50,7 @@ public struct PopoverView: View {
 
     @ViewBuilder
     private var notices: some View {
-        if case .unavailable = store.daemonState {
-            Notice(
-                systemImage: "lock.shield",
-                tint: .blue,
-                title: "Fan control is not installed",
-                message: "Temperatures are read-only until the Pulse service is installed.",
-                actionTitle: ServiceInstaller.helpersAvailable ? "Install…" : nil
-            ) {
-                Task { @MainActor in
-                    do {
-                        try ServiceInstaller.installDaemon()
-                    } catch {
-                        store.actionError = error.localizedDescription
-                    }
-                    await store.refresh(forceLists: true)
-                }
-            }
-        }
+        ServiceNotices(setup: store.serviceSetup)
         UpdateNotices(updates: store.updates)
         if let test = store.stressTest {
             Notice(

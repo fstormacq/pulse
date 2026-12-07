@@ -14,7 +14,15 @@ What each setting does to your fans, and what to do when something looks wrong.
 
 ## How Pulse drives the fans
 
-A small background service, installed from **Settings › Service**, reads the temperature sensors and sets the fan speed. The app and the `pulse` command only talk to it, so the fans keep following your profile when Pulse is closed.
+A small background service, installed from **Settings › Service**, reads the temperature sensors and sets the fan speed. The app and the `pulse` command only talk to it.
+
+**When Pulse is closed**, macOS drives the fans. Quitting Pulse hands them back at once; if Pulse crashes or is force quit, the service notices that it is gone and does the same. Your profile is kept: it resumes when you open Pulse again, and `pulse status` shows it as paused meanwhile.
+
+To keep your curve running without the app (on a Mac you mostly reach over SSH, for example), turn on **Settings › Service › Keep curves running when Pulse is closed**. From Terminal, `pulse fan follow-app off` does the same and `pulse fan follow-app on` turns it back; `pulse fan follow-app` and `pulse status` show the current choice. While Pulse is open, its setting wins. Profiles chosen only with the `pulse` command, on a Mac where the app has never run, always keep running.
+
+If Pulse or the service stops in the middle of a stress test, the profile the test replaced comes back, not the one under test.
+
+If the service is killed, launchd restarts it. It then hands back any fan left under control, and waits for Pulse before running your curve again (unless curves keep running when Pulse is closed).
 
 Speeds are in **percent of each fan's own range**: 0 % is its slowest spinning speed, 100 % its fastest. The same curve therefore suits a Mac mini and a MacBook Pro with two different fans.
 
@@ -108,9 +116,23 @@ The Mac then stays on Auto and Pulse notifies you. It means the cooling could no
 
 When a new version is out, the menu bar popover says so, with the command to run in Terminal (`brew upgrade --cask fstormacq/tap/pulse`) or a link to download it. *Later* hides the notice until the next version; **Settings › About** still shows it.
 
-After an update, Pulse replaces the fan control service with its own version the next time it starts. macOS asks for your password once. If you cancel, the popover shows *The fan control service is out of date* with an *Update…* button. Your profile, curves and settings are kept. With the command line only (`brew upgrade fstormacq/tap/pulse-cli`), the next `pulse` command in Terminal does the same through `sudo`.
+After an update, Pulse restarts its fan control service with its own version the next time it starts, without asking anything; macOS has the fans for a few seconds. If the restart fails, the popover shows *The fan control service is out of date* with a *Restart Service* button. Your profile, curves and settings are kept. Coming from Pulse 1.2 or earlier, Pulse explains once, in a sheet on Settings › Service, how to move the service into Pulse; after that the popover keeps the offer. It takes one approval in **System Settings › Login Items**, and later updates don't ask again. With the command line only (`brew upgrade fstormacq/tap/pulse-cli`), the next `pulse` command in Terminal updates the service through `sudo`.
+
+## The service and macOS
+
+Only root can set fan speeds, so Pulse runs a small service that macOS starts for it. Installing it takes one approval: Pulse explains it first, then macOS posts an *App Background Activity* notification and asks you to turn Pulse on in **System Settings › General › Login Items**, with Touch ID or your password. **Settings › Service** shows where it stands:
+
+- **Waiting for your approval**: turn Pulse on in Login Items (*Open System Settings* takes you there).
+- **Not responding**: macOS approved the service but doesn't run it. *Approve Again…* asks once more.
+- **Running, older install**: installed by Pulse 1.2 or earlier, or by `pulse daemon install`. *Move into Pulse…* switches to the approved service.
+
+If you move Pulse.app to another folder, Pulse moves its service along the next time it opens, without asking again (the fans go back to macOS for about a second). If a copy of Pulse is still in the old place, that copy keeps the service.
+
+**Uninstall…** removes only the service and keeps your curves. **Uninstall Pulse Completely…** removes everything, the app included, without a password: macOS takes the fans back, then the service deletes `/etc/pulse` and the `pulse` command, and Pulse forgets its preferences and moves itself to the Trash. If the service can't do it (an older one, or one that doesn't answer), Pulse lists the Terminal commands that finish the job and copies them for you.
 
 ## If something looks wrong
+
+**Fans back on Auto after quitting Pulse.** That is the default: macOS takes the fans back when Pulse is closed. See [When Pulse is closed](#how-pulse-drives-the-fans) to keep curves running.
 
 **Fans not following the curve.** Check that the service is installed and up to date in **Settings › Service** (the popover warns when it is out of date), and that no other fan app (TG Pro, Macs Fan Control, …) is running. Pulse warns when it finds one.
 
