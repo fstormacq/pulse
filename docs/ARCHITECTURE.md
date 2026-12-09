@@ -138,12 +138,12 @@ At every sensor read, the daemon: reads a snapshot â†’ checks the safety guard â
 
 ### `pulse`: the CLI
 
-The command tree is flat: `status` (the default), `profile`, `curve`, `fan`, `stress`, `battery`, `config`, `service`, `doctor`.
+The command tree is flat: `status` (the default: plain `pulse` in a terminal is `status --watch`, piped a single reading), `profile`, `curve`, `fan`, `stress`, `battery`, `config`, `service`, `doctor`.
 
 | File | What |
 |---|---|
 | `PulseCLI.swift` | The root command (ArgumentParser), the shared helpers (`CLIJSON`, daemon error mapping), and `main()`, which installs the daemon auto-update hook. |
-| `StatusCommand.swift` | `pulse status` (and plain `pulse`): the overview, `--watch`, `--json`. |
+| `StatusCommand.swift` | `pulse status`: the overview, `--watch` (plain `pulse` in a terminal), `--json`. |
 | `ProfileCommand.swift` | `pulse profile`: list or switch profiles. |
 | `CurveCommands.swift` | `pulse curve list|show|set|delete`, and `pulse stress`. |
 | `FanCommands.swift` | `pulse fan set` and `pulse fan auto`. |

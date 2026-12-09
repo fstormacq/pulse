@@ -98,6 +98,13 @@ final class CLITreeTests: XCTestCase {
         XCTAssertEqual(StatusWatch.delay(samplingInterval: 0), 1)
     }
 
+    func testPlainPulseIsTheLiveViewOnlyInATerminal() {
+        XCTAssertEqual(PulseCLI.defaultArguments([], stdoutIsTerminal: true), ["status", "--watch"])
+        XCTAssertEqual(PulseCLI.defaultArguments([], stdoutIsTerminal: false), [], "piped: one reading")
+        XCTAssertEqual(PulseCLI.defaultArguments(["status"], stdoutIsTerminal: true), ["status"], "pulse status stays one reading")
+        XCTAssertEqual(PulseCLI.defaultArguments(["--json"], stdoutIsTerminal: true), ["--json"])
+    }
+
     func testWatchWakesJustAfterTheDaemonsNextRead() {
         let now = Date()
         XCTAssertEqual(StatusWatch.delay(samplingInterval: 2, nextSampleAt: now.addingTimeInterval(0.8), now: now), 0.95, accuracy: 0.001)

@@ -957,4 +957,4 @@ pulse doctor [--keys]
   - **Économie d'énergie conservée** : en `auto` sans client, aucune lecture ; un client actif maintient les lectures pendant deux intervalles et 1,5 s après sa dernière demande.
   - **Vérifié sur le MacBook Pro M1 Pro** (`scripts/shared-sample-check.sh`, intervalle 5 s, app ouverte) : en 2 min avec 3 lecteurs, 25 lectures du daemon pour 25 échantillons, aucune lecture déclenchée par une requête, valeurs identiques entre lecteurs pour chaque échantillon, l'app servie une fois par lecture et 24 de ses 25 échantillons vus aussi par les lecteurs. Même résultat avec la courbe `balanced`. Sans client : aucune lecture. `pulsed` à 0,1 % de CPU, l'app à 0,8 %.
   - **Pour toi** : comparer à l'œil `pulse status --watch` et la barre de menu (je n'ai pas l'autorisation de capturer l'écran).
-  - **Ensuite** : `pulse` seul lancera `--watch` (PR à part).
+  - **Ajouté dans la même PR** (ta demande) : `pulse` seul, dans un terminal, lance la vue en direct (`status --watch`) ; redirigé ou avec des options, une seule lecture comme avant. `pulse status` reste une lecture.

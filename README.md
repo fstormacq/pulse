@@ -156,7 +156,7 @@ In **Settings › Automation**, rules switch the profile for you: while an app o
 ### From Terminal or over SSH
 
 ```console
-$ pulse                       # same as pulse status
+$ pulse                       # live view, same as pulse status --watch
 Pulse  ● service 2.0.0  ·  profile balanced  ·  every 2 s
 
 Temperatures
