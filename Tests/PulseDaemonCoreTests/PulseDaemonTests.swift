@@ -44,7 +44,29 @@ final class PulseDaemonTests: XCTestCase {
             "fans must be restored to auto; writes: \(backend.writes)"
         )
         XCTAssertEqual(daemon.config.fan.profile, "auto")
+        XCTAssertNil(daemon.config.fan.restore_profile, "manual targets are runtime-only: nothing to set aside")
         XCTAssertFalse(daemon.ftstGate.hasManualFans)
+    }
+
+    func testFailedSafetyHandBackIsRetriedUntilTheFanGoesBack() throws {
+        let backend = RecordingBackend()
+        let daemon = makeDaemon(backend: backend, capabilities: .oneFan)
+        try daemon.setFanManual(index: 0, rpm: 2000, force: false)
+        let hot = [FanTemperatureSample(sensor: "TC0P", celsius: 105)]
+
+        backend.failingWriteKeys = ["F0Md"]
+        daemon.evaluateFanSubsystemLocked(samples: hot)
+        daemon.evaluateFanSubsystemLocked(samples: hot)
+
+        XCTAssertTrue(daemon.safetyGuard.isLatched)
+        XCTAssertEqual(daemon.pendingFanRestores, [0], "a fan that refused auto must stay tracked")
+        XCTAssertEqual(backend.values["F0Md"], [1])
+
+        backend.failingWriteKeys = []
+        daemon.evaluateFanSubsystemLocked(samples: hot)
+
+        XCTAssertEqual(backend.values["F0Md"], [0])
+        XCTAssertTrue(daemon.pendingFanRestores.isEmpty)
     }
 
     func testLatchedGuardRejectsManualControl() throws {
@@ -56,6 +78,7 @@ final class PulseDaemonTests: XCTestCase {
 
         XCTAssertThrowsError(try daemon.setFanManual(index: 0, rpm: 2000, force: false)) { error in
             XCTAssertTrue("\(error)".contains("safety guard"), "unexpected error: \(error)")
+            XCTAssertTrue("\(error)".contains("(95C, Tp* hot spots 105C)"), "real release thresholds: \(error)")
         }
     }
 
