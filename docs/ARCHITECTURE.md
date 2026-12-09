@@ -220,8 +220,8 @@ macOS pins the launcher's cdhash: if it changes, the service stops with `spawn f
 | `scripts/package.sh` | The release assets and their checksums in `dist/release/`. |
 | `scripts/readme-images.sh` (`make readme-images`) | Regenerates the README's screenshots, light and dark, from `PulseSnapshots`, and checks that each has both versions. |
 | `scripts/update-tap.sh`, `packaging/homebrew/` | The cask and formula templates, rendered into the tap for a version. |
-| `.github/workflows/pr-dev.yml` | Pull requests into `dev`: the tests of both packages, the only ones a change gets (skipped for documentation only). |
-| `.github/workflows/pr-title.yml` | Pull requests into `dev`: checks that the title follows the commit convention. |
+| `.github/workflows/pr-dev.yml` | Pull requests into `dev`, and into any other branch but `main` (stacked pull requests): the tests of both packages, the only ones a change gets (skipped for documentation only). Required only by `dev`. |
+| `.github/workflows/pr-title.yml` | Pull requests into any branch but `main`: checks that the title follows the commit convention. Required only by `dev`. |
 | `.github/workflows/pr-main.yml` | Pull requests from `dev` into `main`: builds the release assets once, as a preview. |
 | `.github/workflows/release.yml` | Every push to `main`: publishes the preview's assets and updates the tap, without rebuilding. |
 | `scripts/hardware-campaign.sh`, `scripts/handback-check.sh`, `scripts/install-check.sh`, `scripts/campaign/`, `scripts/test-safety-notification.sh`, `scripts/gamemode-probe.sh` | Hardware tests and probes, run by hand on a real Mac. |
