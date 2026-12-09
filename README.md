@@ -314,7 +314,7 @@ At rest, the app uses about 0.1 % CPU and 20 MB. With a curve active, the servic
 
 | Command | What it does |
 |---|---|
-| `pulse` or `pulse status [--watch]` | Temperatures, fans, memory and swap, profile, curve, power, battery, safety, other fan apps |
+| `pulse` (live) or `pulse status [--watch]` | Temperatures, fans, memory and swap, profile, curve, power, battery, safety, other fan apps |
 | `pulse profile [auto\|silent\|balanced\|performance\|<curve>]` | List the profiles, or switch |
 | `pulse curve list\|show\|set\|delete` | Manage your own curves (`set --dry-run` previews) |
 | `pulse fan set <rpm\|%> [--fan N] [--force]` / `pulse fan auto` | Hold the fans at a speed / back to macOS |
