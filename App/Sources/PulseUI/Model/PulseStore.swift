@@ -21,13 +21,15 @@ public struct HistorySample: Identifiable, Equatable, Sendable {
     public var cpuAverage: Double?
     public var cpuMaximum: Double?
     public var fanPercent: Double?
+    public var gpuAverage: Double?
     public var id: Date { date }
 
-    public init(date: Date, cpuAverage: Double?, cpuMaximum: Double?, fanPercent: Double?) {
+    public init(date: Date, cpuAverage: Double?, cpuMaximum: Double?, fanPercent: Double?, gpuAverage: Double? = nil) {
         self.date = date
         self.cpuAverage = cpuAverage
         self.cpuMaximum = cpuMaximum
         self.fanPercent = fanPercent
+        self.gpuAverage = gpuAverage
     }
 }
 
@@ -343,7 +345,8 @@ public final class PulseStore {
 
     private func appendHistory(now: Date) {
         guard telemetry != nil else { return }
-        history.append(HistorySample(date: now, cpuAverage: cpu?.averageCelsius, cpuMaximum: cpu?.maximumCelsius, fanPercent: fans.first.flatMap(Self.percent)))
+        history.append(HistorySample(date: now, cpuAverage: cpu?.averageCelsius, cpuMaximum: cpu?.maximumCelsius, fanPercent: fans.first.flatMap(Self.percent),
+                                     gpuAverage: gpu?.averageCelsius))
         if history.count > Self.historyLength {
             history.removeFirst(history.count - Self.historyLength)
         }
