@@ -2,7 +2,7 @@ import Foundation
 import PolicyEngine
 
 /// Technical names and display labels for user curves. The technical name is
-/// what the CLI and the TOML use (`pulse fan profile night-mode`); it is
+/// what the CLI and the TOML use (`pulse profile night-mode`); it is
 /// derived once from the label and never changes afterwards, so renaming a
 /// curve (its label) cannot break the active profile or SSH scripts.
 public enum CurveNaming {

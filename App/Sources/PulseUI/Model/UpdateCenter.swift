@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 import ProductIdentity
-import SMCtlClient
-import SMCtlProtocol
+import PulseClient
+import PulseProtocol
 
 /// New releases, and the fan control service after an upgrade.
 ///
@@ -169,7 +169,7 @@ public final class UpdateCenter {
 
     private func updateAvailableVersion() {
         var newer: String?
-        if let latestKnown, SMCtlProtocolInfo.isVersion(latestKnown, newerThan: appVersion) {
+        if let latestKnown, PulseProtocolInfo.isVersion(latestKnown, newerThan: appVersion) {
             newer = latestKnown.hasPrefix("v") ? String(latestKnown.dropFirst()) : latestKnown
         }
         let available = newer == defaults.string(forKey: Self.dismissedKey) ? nil : newer

@@ -83,7 +83,7 @@ if [[ "$SIGN_MODE" != adhoc ]]; then
     # The launcher, copied as is (-p keeps its date too): macOS pins its exact bytes.
     cp -p "$LAUNCHER_DIR/$PULSE_LAUNCHER_NAME" "$CONTENTS/MacOS/$PULSE_LAUNCHER_NAME"
     mkdir -p "$CONTENTS/Library/LaunchDaemons"
-    "$ROOT/.build/release/pulse" daemon plist --app-service > "$CONTENTS/Library/LaunchDaemons/$PULSE_APP_SERVICE_PLIST"
+    "$ROOT/.build/release/pulse" service plist --app-service > "$CONTENTS/Library/LaunchDaemons/$PULSE_APP_SERVICE_PLIST"
     plutil -lint "$CONTENTS/Library/LaunchDaemons/$PULSE_APP_SERVICE_PLIST" >/dev/null
 fi
 # SwiftPM resource bundles, if any target gains resources.

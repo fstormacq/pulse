@@ -1,7 +1,7 @@
 import Foundation
 import PolicyEngine
-import SMCtlClient
-import SMCtlProtocol
+import PulseClient
+import PulseProtocol
 
 /// In-memory service with Mac mini M4-like readings, for previews, snapshots and
 /// tests. Activating a profile or saving a curve updates its state.
@@ -16,6 +16,11 @@ public final class SampleService: PulseService, @unchecked Sendable {
     /// One speed range per fan: Mac mini M4 by default, `macBookProFans` or `[]` (fanless MacBook Air).
     public var fanRanges: [FanSpeedRange]
     public var samplingInterval = 2
+    /// What a daemon from 2.0 adds to its sample: the next read, its smoothed
+    /// groups and memory. nil, like an older daemon.
+    public var nextSampleAt: Date?
+    public var smoothedGroups: [SmoothedGroupDTO]?
+    public var memory: MemoryStatus?
     public var batterySamplingInterval: Int?
     public var onBattery: Bool?
     /// Latest release reported by the daemon's update check.
@@ -37,13 +42,17 @@ public final class SampleService: PulseService, @unchecked Sendable {
     /// `restartService` calls received.
     public private(set) var restarts = 0
 
+    /// Sends a `Tg` (GPU) temperature group; false mimics a Mac without one.
+    private let hasGPU: Bool
+
     public static let macMiniFans = [FanSpeedRange(minimumRPM: 1000, maximumRPM: 4900)]
     /// MacBook Pro M1 Pro (14"/16"): two fans with different maxima.
     public static let macBookProFans = [FanSpeedRange(minimumRPM: 1200, maximumRPM: 5779), FanSpeedRange(minimumRPM: 1200, maximumRPM: 6241)]
 
     public init(profile: String = "balanced", failing: Bool = false, conflicts: [FanControlConflict] = [], latched: Bool = false,
-                fanRanges: [FanSpeedRange] = SampleService.macMiniFans) {
+                fanRanges: [FanSpeedRange] = SampleService.macMiniFans, hasGPU: Bool = true) {
         self.fanRanges = fanRanges
+        self.hasGPU = hasGPU
         self.profile = profile
         self.failing = failing
         self.conflictList = conflicts
@@ -62,13 +71,13 @@ public final class SampleService: PulseService, @unchecked Sendable {
 
     public func telemetry() throws -> TelemetryDTO {
         try lock.withLock {
-            if failing { throw SMCtlClientError("pulsed is not running.") }
+            if failing { throw PulseClientError("pulsed is not running.") }
             tick += 1
             let wave = sin(Double(tick) / 6)
             let cpu = [48.6, 57.4, 59.6, 49.3, 58.1, 60.0, 49.2, 58.0, 49.1, 57.9, 60.6, 61.2].map { $0 + wave * 6 }
             let temperatures = zip(["Tp00", "Tp01", "Tp02", "Tp04", "Tp05", "Tp06", "Tp08", "Tp09", "Tp0C", "Tp0D", "Tp0E", "Tp3P"], cpu)
                 .map { TemperatureDTO(key: $0, group: "Tp", celsius: $1) }
-                + [("Tg0C", 41.0), ("Tg0D", 44.2), ("Tg0H", 43.9), ("Tg0P", 43.6)].map { TemperatureDTO(key: $0, group: "Tg", celsius: $1 + wave * 2) }
+                + (hasGPU ? [("Tg0C", 41.0), ("Tg0D", 44.2), ("Tg0H", 43.9), ("Tg0P", 43.6)] : []).map { TemperatureDTO(key: $0, group: "Tg", celsius: $1 + wave * 2) }
                 + [("Ts00", 36.3), ("Ts01", 36.3), ("Ts0M", 39.5)].map { TemperatureDTO(key: $0, group: "Ts", celsius: $1) }
             // Without a lease holder, a daemon that follows the app pauses the curve.
             let paused = followsApp && !leaseHeld && self.profile != "auto"
@@ -100,7 +109,11 @@ public final class SampleService: PulseService, @unchecked Sendable {
                     ? FanLeaseDTO(held: leaseHeld, followsApp: followsApp, holders: leaseHeld ? 1 : 0,
                                   pausedProfile: paused ? self.profile : nil)
                     : nil,
-                service: service
+                service: service,
+                sampleID: UInt64(tick),
+                nextSampleAt: nextSampleAt,
+                smoothedGroups: smoothedGroups,
+                memory: memory
             )
         }
     }
@@ -113,7 +126,7 @@ public final class SampleService: PulseService, @unchecked Sendable {
 
     public func curves() throws -> FanCurveListDTO {
         try lock.withLock {
-            if failing { throw SMCtlClientError("pulsed is not running.") }
+            if failing { throw PulseClientError("pulsed is not running.") }
             return FanCurveListDTO(
                 activeProfile: profile,
                 curves: FanCurvePresets.all.map { FanCurveEntryDTO(builtin: true, spec: $0) }
@@ -125,9 +138,9 @@ public final class SampleService: PulseService, @unchecked Sendable {
 
     public func activate(profile name: String) throws {
         try lock.withLock {
-            if failing { throw SMCtlClientError("pulsed is not running.") }
+            if failing { throw PulseClientError("pulsed is not running.") }
             guard name == "auto" || FanCurvePresets.named(name) != nil || userCurves.contains(where: { $0.name == name }) else {
-                throw SMCtlClientError("Fan profile '\(name)' is not configured.")
+                throw PulseClientError("Fan profile '\(name)' is not configured.")
             }
             profile = name
         }
@@ -152,7 +165,7 @@ public final class SampleService: PulseService, @unchecked Sendable {
     public func setFanLease(_ action: FanLeaseAction) throws {
         try lock.withLock {
             guard leaseSupported else { throw CocoaError(.featureUnsupported) }
-            if leaseFails { throw SMCtlClientError("Write requests require root or an admin user.") }
+            if leaseFails { throw PulseClientError("Write requests require root or an admin user.") }
             leaseActions.append(action)
             switch action {
             case .hold: leaseHeld = true; followsApp = true
@@ -176,7 +189,7 @@ public final class SampleService: PulseService, @unchecked Sendable {
     public func restartService() throws {
         try lock.withLock {
             guard service?.kind == .app else { throw CocoaError(.featureUnsupported) }
-            if restartFails { throw SMCtlClientError("Write requests require root or an admin user.") }
+            if restartFails { throw PulseClientError("Write requests require root or an admin user.") }
             restarts += 1
         }
     }

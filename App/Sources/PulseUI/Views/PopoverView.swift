@@ -1,7 +1,7 @@
 import Charts
 import PolicyEngine
-import SMCtlClient
-import SMCtlProtocol
+import PulseClient
+import PulseProtocol
 import ProductIdentity
 import SwiftUI
 
@@ -412,9 +412,12 @@ struct HistoryChart: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text("Last \(minutes) min").font(.caption).foregroundStyle(.secondary)
+                Text("Last \(minutes) min").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
                 LegendDot(color: .orange, text: "CPU avg")
+                if hasGPU {
+                    LegendDot(color: .teal, text: "GPU avg")
+                }
                 if showsFan {
                     LegendDot(color: .accentColor, text: "Fan")
                 }
@@ -428,8 +431,15 @@ struct HistoryChart: View {
                 }
                 ForEach(history) { sample in
                     if let cpu = sample.cpuAverage {
-                        LineMark(x: .value("Time", sample.date), y: .value("CPU", cpu))
+                        LineMark(x: .value("Time", sample.date), y: .value("CPU", cpu), series: .value("Series", "CPU"))
                             .foregroundStyle(.orange)
+                            .interpolationMethod(.monotone)
+                    }
+                }
+                ForEach(history) { sample in
+                    if let gpu = sample.gpuAverage {
+                        LineMark(x: .value("Time", sample.date), y: .value("GPU", gpu), series: .value("Series", "GPU"))
+                            .foregroundStyle(.teal)
                             .interpolationMethod(.monotone)
                     }
                 }
@@ -443,8 +453,12 @@ struct HistoryChart: View {
                 }
             }
             .frame(height: 70)
-            .accessibilityLabel("Temperature and fan history")
+            .accessibilityLabel(hasGPU ? "CPU and GPU temperature and fan history" : "CPU temperature and fan history")
         }
+    }
+
+    private var hasGPU: Bool {
+        history.contains { $0.gpuAverage != nil }
     }
 
     private var minutes: Int {

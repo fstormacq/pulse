@@ -596,6 +596,14 @@ public struct FanSafetyGuard: Codable, Equatable, Sendable {
     /// debounces momentary hot-spot spikes while keeping reaction time under ~2.5s.
     /// Sensor blindness is NOT debounced: it trips immediately.
     public static let consecutiveTripsRequired = 2
+    /// After the latch releases, the profile the guard set aside comes back only once
+    /// every sensor has stayed at/below its release threshold this long — so a Mac
+    /// under sustained load cannot cycle auto ↔ manual (each cycle toggles Ftst and
+    /// rewrites the config).
+    public static let profileRestoreQuietSeconds: TimeInterval = 60
+    /// A second trip within this window means the profile cannot hold this load:
+    /// it is no longer restored automatically.
+    public static let repeatedTripWindowSeconds: TimeInterval = 600
 
     public var configuredCeilingCelsius: Double
     /// Set when the guard trips; manual fan control must be rejected while latched.
@@ -617,9 +625,7 @@ public struct FanSafetyGuard: Codable, Equatable, Sendable {
         // Latch release requires credible readings comfortably below each sensor's
         // own effective ceiling. Hotspot-class Tp* readings use a higher ceiling
         // than board/skin/proximity sensors.
-        if isLatched, !samples.isEmpty, samples.allSatisfy({ sample in
-            sample.celsius <= effectiveCeiling(for: sample) - Self.releaseHysteresisCelsius
-        }) {
+        if isLatched, allAtOrBelowReleaseThreshold(samples) {
             isLatched = false
             consecutiveOverCeiling = 0
         }
@@ -659,12 +665,33 @@ public struct FanSafetyGuard: Codable, Equatable, Sendable {
             consecutiveOverCeiling = 0
         }
         if isLatched {
-            return FanSafetyDecision(
-                forceAuto: true,
-                reason: "safety latch active until temperature falls below \(configuredCeilingCelsius - Self.releaseHysteresisCelsius)C"
-            )
+            return FanSafetyDecision(forceAuto: true, reason: latchReason(samples: samples))
         }
         return FanSafetyDecision(forceAuto: false)
+    }
+
+    /// The latch releases once a sensor is at/below this: its own effective
+    /// ceiling (hot spots included) minus the hysteresis.
+    public func releaseThreshold(for sample: FanTemperatureSample) -> Double {
+        effectiveCeiling(for: sample) - Self.releaseHysteresisCelsius
+    }
+
+    /// True when every reading is credible and at/below its release threshold.
+    public func allAtOrBelowReleaseThreshold(_ samples: [FanTemperatureSample]) -> Bool {
+        let samples = samples.filter { $0.celsius.isFinite }
+        return !samples.isEmpty && samples.allSatisfy { $0.celsius <= releaseThreshold(for: $0) }
+    }
+
+    /// Names the sensor holding the latch, with its own release threshold
+    /// (hot spots release higher than board sensors).
+    private func latchReason(samples: [FanTemperatureSample]) -> String {
+        let blocking = samples.max { lhs, rhs in
+            (lhs.celsius - releaseThreshold(for: lhs)) < (rhs.celsius - releaseThreshold(for: rhs))
+        }
+        guard let blocking, blocking.celsius > releaseThreshold(for: blocking) else {
+            return "safety latch active until every sensor falls to its release threshold"
+        }
+        return "safety latch active until \(blocking.sensor) falls to \(releaseThreshold(for: blocking))C or below"
     }
 
     public func effectiveCeiling(for sample: FanTemperatureSample) -> Double {

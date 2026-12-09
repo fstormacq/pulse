@@ -23,7 +23,7 @@ class PulseCli < Formula
   def caveats
     <<~EOS
       Install the fan control service once:
-        sudo pulse daemon install
+        sudo pulse service install
       After `brew upgrade fstormacq/tap/pulse-cli`, the next pulse command updates the service
       (it asks for your password).
 

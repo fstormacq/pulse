@@ -64,12 +64,8 @@ public final class SMCConnection: SMCWriteBackend, @unchecked Sendable {
     }
 
     public func enumerateKeys(limit: Int? = nil) throws -> [String] {
-        let countValue = try readValue("#KEY")
-        guard let count = countValue.decoded?.doubleValue else {
-            return []
-        }
-
-        let maxCount = min(Int(count), limit ?? Int(count))
+        let count = Self.keyCount(fromBytes: try readValue("#KEY").bytes)
+        let maxCount = min(count, limit ?? count)
         return (0..<maxCount).compactMap { index in
             var input = SMCParamStruct()
             input.data8 = Self.commandGetKeyByIndex
@@ -81,6 +77,15 @@ public final class SMCConnection: SMCWriteBackend, @unchecked Sendable {
                 return nil
             }
         }
+    }
+
+    /// `#KEY` is big-endian on every Mac, unlike the other integers on Apple
+    /// silicon: decoded little-endian, ~1,400 keys read as ~1.5 billion and the
+    /// enumeration never ends. Anything outside a 16-bit count is garbage.
+    static func keyCount(fromBytes bytes: [UInt8]) -> Int {
+        guard bytes.count == 4 else { return 0 }
+        let count = bytes.reduce(0) { $0 << 8 | Int($1) }
+        return (0...0xFFFF).contains(count) ? count : 0
     }
 
     public func writeRawValue(_ key: String, bytes: [UInt8]) throws {

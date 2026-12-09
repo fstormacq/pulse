@@ -18,7 +18,7 @@ A small background service, installed from **Settings › Service**, reads the t
 
 **When Pulse is closed**, macOS drives the fans. Quitting Pulse hands them back at once; if Pulse crashes or is force quit, the service notices that it is gone and does the same. Your profile is kept: it resumes when you open Pulse again, and `pulse status` shows it as paused meanwhile.
 
-To keep your curve running without the app (on a Mac you mostly reach over SSH, for example), turn on **Settings › Service › Keep curves running when Pulse is closed**. From Terminal, `pulse fan follow-app off` does the same and `pulse fan follow-app on` turns it back; `pulse fan follow-app` and `pulse status` show the current choice. While Pulse is open, its setting wins. Profiles chosen only with the `pulse` command, on a Mac where the app has never run, always keep running.
+To keep your curve running without the app (on a Mac you mostly reach over SSH, for example), turn on **Settings › Service › Keep curves running when Pulse is closed**. From Terminal, `pulse config follow-app off` does the same and `pulse config follow-app on` turns it back; `pulse config follow-app` and `pulse status` show the current choice. While Pulse is open, its setting wins. Profiles chosen only with the `pulse` command, on a Mac where the app has never run, always keep running.
 
 If Pulse or the service stops in the middle of a stress test, the profile the test replaced comes back, not the one under test.
 
@@ -84,9 +84,9 @@ To tune a curve, click **Stress Test…** next to it. Pulse heats every CPU core
 
 Change the curve, save it, and run the test again: the previous run is drawn faded and listed next to the new one. The test runs the saved curve, and your current profile comes back at the end, even if you stop early.
 
-While the test runs, it owns the fan profile: the popover's profiles are locked (it shows *Stress test running* with a *Stop* button) and automation rules wait. Switching curves in the middle would not compare them anyway: the fan would start from the speed the previous curve left. If the profile changes all the same (from Terminal, for example), the test stops and the run is not kept for comparison. To compare curves, use `pulse fan stress` with several of them, below.
+While the test runs, it owns the fan profile: the popover's profiles are locked (it shows *Stress test running* with a *Stop* button) and automation rules wait. Switching curves in the middle would not compare them anyway: the fan would start from the speed the previous curve left. If the profile changes all the same (from Terminal, for example), the test stops and the run is not kept for comparison. To compare curves, use `pulse stress` with several of them, below.
 
-From Terminal (over SSH, for example): `pulse fan stress night`, or `pulse fan stress balanced night` to compare two curves under the same load. Each one waits for the Mac to cool back to the starting temperature first. Options: `--load` and `--cool` (seconds), `--cpu-only`, `--csv <file>` for every sample, `--json`.
+From Terminal (over SSH, for example): `pulse stress night`, or `pulse stress balanced night` to compare two curves under the same load. Each one waits for the Mac to cool back to the starting temperature first. Options: `--load`, `--cool` and `--settle` (seconds), `--cpu-only`, `--csv <file>` for every sample, `--json`.
 
 ## Sensor refresh
 
@@ -98,7 +98,7 @@ On a MacBook you can choose a **slower pace on battery**. The service switches b
 
 Near the temperature limit the service reads every second, whatever the setting.
 
-From Terminal: `pulse fan interval 3`, `pulse fan interval 5 --on-battery`, or `pulse fan interval same --on-battery` to drop the battery pace.
+From Terminal: `pulse config interval 3`, `pulse config battery-interval 5`, or `pulse config battery-interval off` to drop the battery pace.
 
 ## Automation
 
@@ -110,7 +110,7 @@ When no rule applies, Pulse goes back to the profile you chose. Picking a profil
 
 A safety guard watches every sensor while Pulse drives the fans. If one stays above **100 °C** (**110 °C** for the chip's hot spots), or if no sensor can be read, it hands the fans back to macOS at once. It cannot be turned off.
 
-The Mac then stays on Auto and Pulse notifies you. It means the cooling could not keep up: check the Mac's vents and the curve, then pick a profile again to resume. Automatic rules wait for that choice too.
+Pulse notifies you and keeps your profile aside. Once every sensor has stayed 5 °C below its limit for a minute (95 °C, 105 °C for hot spots), a curve profile comes back on its own. Manual fan speeds (`pulse fan set`) do not: the Mac stays on Auto until you set them again. If the guard trips again within 10 minutes, the cooling cannot keep up with this load: the Mac stays on Auto until you pick a profile again. Check the Mac's vents and the curve. Automatic rules wait for that choice too.
 
 ## Updates
 
@@ -124,7 +124,7 @@ Only root can set fan speeds, so Pulse runs a small service that macOS starts fo
 
 - **Waiting for your approval**: turn Pulse on in Login Items (*Open System Settings* takes you there).
 - **Not responding**: macOS approved the service but doesn't run it. *Approve Again…* asks once more.
-- **Running, older install**: installed by Pulse 1.2 or earlier, or by `pulse daemon install`. *Move into Pulse…* switches to the approved service.
+- **Running, older install**: installed by Pulse 1.2 or earlier, or by `pulse service install`. *Move into Pulse…* switches to the approved service.
 
 If you move Pulse.app to another folder, Pulse moves its service along the next time it opens, without asking again (the fans go back to macOS for about a second). If a copy of Pulse is still in the old place, that copy keeps the service.
 

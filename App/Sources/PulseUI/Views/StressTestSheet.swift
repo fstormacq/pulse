@@ -1,6 +1,6 @@
 import Charts
-import SMCtlClient
-import SMCtlProtocol
+import PulseClient
+import PulseProtocol
 import SwiftUI
 
 /// Heats the Mac under one curve and shows how it responds: temperatures, the
