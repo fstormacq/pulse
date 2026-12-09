@@ -5,9 +5,12 @@ name: Pull request into dev
 # receives dev. These are the only tests of a change; nothing runs them again
 # after the merge. The title has its own workflow (pr-title.yml): it runs again
 # when the title is edited, without running the tests again.
+# Pull requests into other branches (a feature stacked on another) run the same
+# tests, so a stack is checked at every step; only dev requires them. Pull
+# requests into main have their own workflow (pr-main.yml).
 on:
   pull_request:
-    branches: [dev]
+    branches-ignore: [main]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
