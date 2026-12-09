@@ -34,6 +34,7 @@ extension PulseDaemon {
             try restoreFansAutoLocked(indices: index.map { [$0] } ?? capabilities.fans.map(\.index))
             if index == nil {
                 temporaryProfile = nil
+                forgetSafetyRestoreLocked()
                 config.fan.restore_profile = nil
                 config.fan.profile = "auto"
                 manualFanTargets.removeAll()
@@ -71,6 +72,7 @@ extension PulseDaemon {
                 runtimeFanProfile = nil
             }
             config.fan.profile = normalized
+            forgetSafetyRestoreLocked()
             noteTemporaryProfileLocked(owner: owner, replaced: replaced)
             try config.write(toPath: configPath)
             evaluateFanSubsystemLocked()
@@ -147,23 +149,26 @@ extension PulseDaemon {
         safetyGuard.configuredCeilingCelsius = FanSafetyGuard(
             configuredCeilingCelsius: config.safety.temp_ceiling
         ).configuredCeilingCelsius
+        let wasLatched = safetyGuard.isLatched
         let decision = safetyGuard.evaluate(samples: samples, manualPolicyActive: manualPolicyActive)
         if decision.forceAuto {
-            lastSafetyTripReason = decision.reason
-            logger.notice("Fan safety guard tripped: \(decision.reason ?? "unknown", privacy: .public); restoring all fans to auto")
-            do {
-                try restoreFansAutoLocked(indices: capabilities.fans.map(\.index), clearPolicy: true)
-                config.fan.profile = "auto"
-                runtimeFanProfile = nil
-                try config.write(toPath: configPath)
-            } catch {
-                lastError = String(describing: error)
-                logger.error("Fan safety restore failed: \(String(describing: error), privacy: .public)")
+            // Every latched tick under manual control repeats the decision; only
+            // the transition is a new trip.
+            if !wasLatched {
+                noteSafetyTripLocked(reason: decision.reason ?? "unknown")
             }
+            handFansBackForSafetyLocked(reason: decision.reason ?? "unknown")
             return
+        }
+        if wasLatched, !safetyGuard.isLatched, safetyRestoresProfile {
+            safetyRestoreQuietSince = now()
+        }
+        if restoreSafetyProfileIfCoolLocked(samples: samples) {
+            return  // the restored profile runs from the next tick
         }
 
         guard manualPolicyActive else {
+            consecutiveFanPolicyFailures = 0
             return
         }
         guard pendingFanRestores.isEmpty else { return }
@@ -174,10 +179,99 @@ extension PulseDaemon {
             } else if profile != "auto" {
                 try evaluateFanProfileLocked(profile: profile, samples: samples)
             }
+            consecutiveFanPolicyFailures = 0
         } catch {
             lastError = String(describing: error)
             logger.error("Fan policy evaluation failed: \(String(describing: error), privacy: .public)")
+            consecutiveFanPolicyFailures += 1
+            if consecutiveFanPolicyFailures >= Self.fanPolicyFailureLimit {
+                // Pulse no longer controls the fans it holds in manual mode: hand
+                // them back. Not thermal, so the latch stays open and the profile
+                // does not resume on its own (it would fail the same way).
+                let reason = "fan control failed \(consecutiveFanPolicyFailures) times in a row: \(String(describing: error))"
+                consecutiveFanPolicyFailures = 0
+                forgetSafetyRestoreLocked()
+                lastSafetyTripReason = reason
+                handFansBackForSafetyLocked(reason: reason)
+                lastError = reason + "; fans handed back to macOS, profile not resumed automatically (reselect it)"
+            }
         }
+    }
+
+    /// Ticks in a row a fan policy may fail before the fans go back to macOS.
+    static let fanPolicyFailureLimit = 3
+
+    /// A new guard trip: record it, cancel a pending restore, and stop restoring
+    /// the profile automatically when trips repeat (the profile cannot hold this
+    /// load; restoring it would cycle auto ↔ manual).
+    private func noteSafetyTripLocked(reason: String) {
+        let date = now()
+        safetyTripDates = safetyTripDates.filter {
+            date.timeIntervalSince($0) < FanSafetyGuard.repeatedTripWindowSeconds
+        } + [date]
+        safetyRestoreQuietSince = nil
+        lastSafetyTripReason = reason
+        if safetyTripDates.count >= 2 {
+            safetyRestoresProfile = false
+            lastError = "profile not restored after repeated safety trips; reselect it manually"
+        } else {
+            safetyRestoresProfile = true
+        }
+    }
+
+    /// Hands every fan back to macOS. The saved profile is set aside in
+    /// `restore_profile` (kept if a stress test already put the original there)
+    /// so it survives a daemon restart (`restoreReplacedProfileAtStartupLocked`).
+    /// A fan that refuses auto joins `pendingFanRestores`, retried every tick.
+    private func handFansBackForSafetyLocked(reason: String) {
+        logger.notice("Fan safety: \(reason, privacy: .public); restoring all fans to auto")
+        let indices = capabilities.fans.map(\.index)
+        do {
+            try restoreFansAutoLocked(indices: indices, clearPolicy: true)
+        } catch {
+            pendingFanRestores.formUnion(indices)
+            lastError = String(describing: error)
+            logger.error("Fan safety restore failed: \(String(describing: error), privacy: .public)")
+        }
+        manualFanTargets.removeAll()
+        fanCurveEngines.removeAll()
+        runtimeFanProfile = nil
+        guard config.fan.profile != "auto" else { return }
+        if config.fan.restore_profile == nil {
+            config.fan.restore_profile = config.fan.profile
+        }
+        config.fan.profile = "auto"
+        do {
+            try config.write(toPath: configPath)
+        } catch {
+            lastError = String(describing: error)
+            logger.error("Saving the safety hand-back failed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    /// After a released trip: once every sensor has stayed at/below its release
+    /// threshold for `profileRestoreQuietSeconds`, the profile set aside comes back.
+    /// Returns true when it did.
+    private func restoreSafetyProfileIfCoolLocked(samples: [FanTemperatureSample]) -> Bool {
+        guard let since = safetyRestoreQuietSince, !safetyGuard.isLatched else { return false }
+        let date = now()
+        guard safetyGuard.allAtOrBelowReleaseThreshold(samples) else {
+            safetyRestoreQuietSince = date
+            return false
+        }
+        guard date.timeIntervalSince(since) >= FanSafetyGuard.profileRestoreQuietSeconds else { return false }
+        forgetSafetyRestoreLocked()
+        guard let previous = config.fan.restore_profile else { return false }
+        temporaryProfile = nil
+        logger.notice("Temperatures stayed low: profile \(previous, privacy: .public) restored after the safety trip")
+        applyRestoredProfileLocked(previous, evaluate: false)
+        return true
+    }
+
+    /// An explicit choice (or a non-thermal hand-back) ends any automatic restore.
+    private func forgetSafetyRestoreLocked() {
+        safetyRestoresProfile = false
+        safetyRestoreQuietSince = nil
     }
 
     /// "Manual policy active" covers direct manual targets, residual Ftst/manual
@@ -194,6 +288,7 @@ extension PulseDaemon {
     func tickNeedsSamplesLocked() -> Bool {
         guard reader != nil else { return false }
         return safetyGuard.isLatched
+            || safetyRestoreQuietSince != nil
             || (!capabilities.fans.isEmpty && backend != nil && manualPolicyActiveLocked(profile: currentFanProfileLocked()))
     }
 
@@ -204,10 +299,15 @@ extension PulseDaemon {
         guard safetyGuard.isLatched else {
             return
         }
+        let board = safetyGuard.releaseThreshold(for: FanTemperatureSample(sensor: "", celsius: 0))
+        let hotSpot = safetyGuard.releaseThreshold(
+            for: FanTemperatureSample(sensor: FanSafetyGuard.hotSpotSensorPrefix, celsius: 0)
+        )
         throw DaemonError.unsupported(
             "Fan safety guard is latched (overheat or unreadable temperature sensors). "
-                + "Fans stay under system control until temperatures fall at least "
-                + "\(Int(FanSafetyGuard.releaseHysteresisCelsius))C below the ceiling."
+                + "Fans stay under system control until every sensor is "
+                + "\(Int(FanSafetyGuard.releaseHysteresisCelsius))C below its own ceiling "
+                + "(\(String(format: "%g", board))C, \(FanSafetyGuard.hotSpotSensorPrefix)* hot spots \(String(format: "%g", hotSpot))C)."
         )
     }
 

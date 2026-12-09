@@ -154,7 +154,7 @@ extension PulseDaemon {
     }
 
     /// `evaluate` is false at start: the daemon runs nothing before `start()`.
-    private func applyRestoredProfileLocked(_ previous: String, evaluate: Bool = true) {
+    func applyRestoredProfileLocked(_ previous: String, evaluate: Bool = true) {
         // The replaced profile may have been deleted meanwhile.
         let profile = previous == "auto" || (try? fanCurveSpecLocked(named: previous)) != nil
             || previous == "quiet" || previous == "full" ? previous : "auto"

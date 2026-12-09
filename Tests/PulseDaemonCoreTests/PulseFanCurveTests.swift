@@ -726,7 +726,11 @@ final class PulseFakeSMC: SMCWriteBackend, @unchecked Sendable {
         return SMCReadValue(key: key, info: try readKeyInfo(key), bytes: values[key] ?? [])
     }
 
+    /// Writes to these keys fail (SMC refusal), without changing the value.
+    var failingWriteKeys: Set<String> = []
+
     func writeRawValue(_ key: String, bytes: [UInt8]) throws {
+        if failingWriteKeys.contains(key) { throw SMCError.badCommand }
         writes.append((key, bytes))
         values[key] = bytes
     }
