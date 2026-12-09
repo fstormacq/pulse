@@ -67,9 +67,11 @@ enum StatusWatch {
         "\u{1B}[H" + lines.map { $0 + "\u{1B}[K\n" }.joined() + "\u{1B}[J"
     }
 
-    /// Seconds to wait before the next frame: the daemon's sampling interval.
-    static func delay(samplingInterval: Int?) -> TimeInterval {
-        TimeInterval(samplingInterval.map { max(1, $0) } ?? fallbackSeconds)
+    /// Seconds to wait before the next frame: until just after the daemon's
+    /// next read (the same sample the app shows), else its sampling interval.
+    static func delay(samplingInterval: Int?, nextSampleAt: Date? = nil, now: Date = Date()) -> TimeInterval {
+        TelemetryDTO.pollDelay(nextSampleAt: nextSampleAt, samplingInterval: samplingInterval, now: now,
+                               fallback: TimeInterval(fallbackSeconds))
     }
 
     static func run(collect: () -> StatusReport) {
@@ -99,7 +101,7 @@ enum StatusWatch {
             let report = collect()
             fputs(frame(report.lines(style: .forTerminal())), stdout)
             fflush(stdout)
-            Thread.sleep(forTimeInterval: delay(samplingInterval: report.samplingInterval))
+            Thread.sleep(forTimeInterval: delay(samplingInterval: report.samplingInterval, nextSampleAt: report.nextSampleAt))
         }
     }
 }
@@ -143,6 +145,12 @@ struct StatusReport: Codable, Equatable {
     var thermal: PowerSnapshot?
     /// Battery summary from the daemon; nil without a daemon, or on a Mac with no battery.
     var battery: BatteryStatusDTO?
+    /// The daemon's sample behind this report (the app shows the same one); nil without a daemon.
+    var sampleID: UInt64?
+    /// When the daemon reads the sensors next.
+    var nextSampleAt: Date?
+    /// System power (PSTR, else the SoC package), from the daemon's sample when it runs.
+    var powerWatts: Double?
 
     /// Daemon telemetry when reachable; otherwise a direct, read-only SMC snapshot.
     static func collect(client: DaemonClient, fallback: SensorReader?, power powerReader: PowerReader? = nil) -> StatusReport {
@@ -156,6 +164,7 @@ struct StatusReport: Codable, Equatable {
                 conflicts: conflicts
             )
             report.thermal = thermal
+            report.powerWatts = telemetry.powerWatts ?? thermal?.systemPowerWatts
             if let battery = try? client.getBatteryStatus(), battery.chargePercent != nil { report.battery = battery }
             return report
         } catch {
@@ -180,6 +189,7 @@ struct StatusReport: Codable, Equatable {
                 conflicts: conflicts
             )
             report.thermal = thermal
+            report.powerWatts = thermal?.systemPowerWatts
             return report
         }
     }
@@ -188,9 +198,12 @@ struct StatusReport: Codable, Equatable {
         self.init(
             timestamp: telemetry.timestamp, daemon: daemon, profile: telemetry.profile,
             temperatures: telemetry.temperatures, fans: telemetry.fans, curve: telemetry.curve,
-            power: telemetry.power, safety: telemetry.safety, conflicts: conflicts
+            power: telemetry.power, safety: telemetry.safety, conflicts: conflicts,
+            memory: telemetry.memory ?? MemoryStatus.current(), smoothedGroups: telemetry.smoothedGroups
         )
         samplingInterval = telemetry.currentSamplingInterval
+        sampleID = telemetry.sampleID
+        nextSampleAt = telemetry.nextSampleAt
         pausedProfile = telemetry.fanLease?.pausedProfile
         followsApp = telemetry.fanLease?.followsApp
     }
@@ -198,13 +211,14 @@ struct StatusReport: Codable, Equatable {
     init(
         timestamp: Date, daemon: DaemonState, profile: String?, temperatures: [TemperatureDTO],
         fans: [FanStatusDTO], curve: [FanCurveStateDTO], power: [PowerReadingDTO],
-        safety: SafetyStateDTO?, conflicts: [FanControlConflict], memory: MemoryStatus? = MemoryStatus.current()
+        safety: SafetyStateDTO?, conflicts: [FanControlConflict], memory: MemoryStatus? = MemoryStatus.current(),
+        smoothedGroups: [SmoothedGroupDTO]? = nil
     ) {
         self.timestamp = timestamp
         self.daemon = daemon
         self.profile = profile
         self.temperatures = temperatures
-        self.groups = TemperatureGroupSummary.summarize(temperatures)
+        self.groups = TemperatureGroupSummary.summarize(temperatures, smoothed: smoothedGroups)
         self.fans = fans.map { fan in
             var percent: Double?
             if let actual = fan.actualRPM, let minimum = fan.minimumRPM, let maximum = fan.maximumRPM, maximum > minimum {
@@ -230,6 +244,12 @@ struct StatusReport: Codable, Equatable {
         var text = render(style)
         if text.hasSuffix("\n") { text.removeLast() }
         return text.components(separatedBy: "\n")
+    }
+
+    /// `6.4 W`, `23 W`: the menu bar's steps.
+    static func watts(_ value: Double) -> String {
+        let rounded = ReadingRounding.watts(value)
+        return rounded < 10 ? String(format: "%.1f W", rounded) : "\(Int(rounded)) W"
     }
 
     /// Column where values start, after a two-space indent and the row label.
@@ -296,11 +316,11 @@ struct StatusReport: Codable, Equatable {
         for fan in fans {
             var value = paint.bar((fan.percent ?? 0) / 100, width: style.barWidth, level: .fan) + " "
             value += paint.cyan(pad(leftPad(fan.percent.map { "\(Int($0.rounded()))%" } ?? "—", 6), 8))
-            value += pad(rpm(fan.actualRPM), 11) + paint.dim("→ \(rpm(fan.targetRPM)) · \(fan.mode)")
+            value += pad(fanRPM(fan.actualRPM), 11) + paint.dim("→ \(fanRPM(fan.targetRPM)) · \(fan.mode)")
             row("Fan \(fan.index)", value)
             if let state = curve.first(where: { $0.index == fan.index }) {
                 let outcome = state.stopped ? "stopped by Pulse"
-                    : state.handedToSystem ? "macOS runs the fan" : "curve asks \(rpm(state.targetRPM))"
+                    : state.handedToSystem ? "macOS runs the fan" : "curve asks \(fanRPM(state.targetRPM))"
                 detail("curve: \(degrees(state.aggregatedCelsius)) in, \(degrees(state.effectiveCelsius)) smoothed → \(outcome)")
             }
             if let minimum = fan.minimumRPM, let maximum = fan.maximumRPM, curve.isEmpty {
@@ -327,7 +347,7 @@ struct StatusReport: Codable, Equatable {
             case .serious, .critical: .hot
             }
             var value = ""
-            if let watts = thermal.systemPowerWatts { value += String(format: "%.1f W", watts) + paint.dim(" · ") }
+            if let watts = powerWatts ?? thermal.systemPowerWatts { value += Self.watts(watts) + paint.dim(" · ") }
             value += "thermal pressure " + paint.level(level, thermal.thermalPressure.rawValue)
             if thermal.cpu.recorded, let speed = thermal.cpu.speedLimitPercent, speed < 100 {
                 value += paint.dim(" · ") + paint.red("CPU throttled to \(speed)%")
@@ -459,8 +479,10 @@ private func leftPad(_ text: String, _ width: Int) -> String {
 
 /// `57 °C`: whole degrees read better at a glance than tenths.
 private func degrees(_ value: Double) -> String {
-    "\(Int(value.rounded())) °C"
+    "\(Int(ReadingRounding.celsius(value))) °C"
 }
+
+
 
 func hoursMinutes(_ minutes: Int) -> String {
     minutes < 60 ? "\(minutes)m" : "\(minutes / 60)h \(minutes % 60)m"
@@ -480,5 +502,10 @@ func celsius(_ value: Double) -> String {
 
 func rpm(_ value: Double?) -> String {
     value.map { "\(Int($0.rounded())) RPM" } ?? "—"
+}
+
+/// To the nearest 10 RPM, as the menu bar: the last digit is noise.
+private func fanRPM(_ value: Double?) -> String {
+    rpm(value.map(ReadingRounding.rpm))
 }
 

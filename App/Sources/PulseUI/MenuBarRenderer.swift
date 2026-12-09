@@ -1,5 +1,6 @@
 import AppKit
 import PulseClient
+import PulseProtocol
 
 /// What one frame of the menu bar item shows.
 public struct MenuBarDrawing: Equatable, Sendable {

@@ -50,10 +50,20 @@ public final class PulseDaemon: @unchecked Sendable {
     var temporaryProfile: TemporaryProfile?
     // Stateful: carries the safety latch across ticks; ceiling refreshed from config.
     var safetyGuard = FanSafetyGuard()
-    // Pulse: cached per-tick state served by getTelemetry without extra SMC I/O.
-    var lastSnapshot: SensorSnapshot?
+    /// The one reading every client is served until the next (Sampling.swift).
+    var sample: SharedSample?
+    var sampleCount: UInt64 = 0
+    /// The smoothed temperature groups behind `SharedSample.smoothedGroups`.
+    var groupSmoothers: [String: GroupSmoother] = [:]
+    /// The last telemetry request: while clients ask, ticks read the sensors
+    /// even with macOS driving the fans, so they all share one sample.
+    var lastClientRequest: Date?
     /// When the timer last ran a full tick (see `samplingTickLocked`).
     var lastSampledTick: Date?
+    /// When the 1 Hz timer last fired: its grid gives the next read's time.
+    var lastTimerFire: Date?
+    /// Memory and swap for the sample; a fixed reading in tests.
+    var readMemory: @Sendable () -> MemoryStatus? = MemoryStatus.current
     /// Running on battery (nil: unknown or no battery), kept current by a power
     /// source notification; selects `[fan] battery_interval`.
     var onBattery: Bool?
@@ -145,7 +155,8 @@ public final class PulseDaemon: @unchecked Sendable {
         }
         source.resume()
         let fanSource = DispatchSource.makeTimerSource(queue: queue)
-        fanSource.schedule(deadline: .now() + .seconds(1), repeating: .seconds(1))
+        // A tight leeway: clients ask just after the read they were told about.
+        fanSource.schedule(deadline: .now() + .seconds(1), repeating: .seconds(1), leeway: .milliseconds(20))
         fanSource.setEventHandler { [weak self] in
             self?.samplingTickLocked()
         }

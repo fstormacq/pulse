@@ -88,7 +88,9 @@ final class XPCService: NSObject, PulseDaemonXPCProtocol {
     }
 
     func getTelemetry(withReply reply: @escaping (Data?, String?) -> Void) {
-        send(daemon.telemetry(leaseOwner: owner), reply)
+        let telemetry = daemon.telemetry(leaseOwner: owner)
+        samplingLogger.debug("Served sample \(telemetry.sampleID ?? 0, privacy: .public) to pid \(self.connection?.processIdentifier ?? 0, privacy: .public)")
+        send(telemetry, reply)
     }
 
     func listFanCurves(withReply reply: @escaping (Data?, String?) -> Void) {

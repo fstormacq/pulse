@@ -1,5 +1,5 @@
 import XCTest
-@testable import PulseClient
+@testable import PulseProtocol
 
 final class PulseMemoryTests: XCTestCase {
     private let gb = MemoryStatus.gigabyte

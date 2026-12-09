@@ -288,13 +288,15 @@ extension PulseDaemon {
     }
 
     /// `leaseOwner`: the asking connection, to report whether it holds the fan lease.
-    func telemetry(leaseOwner: UUID? = nil) -> TelemetryDTO {
+    /// Every client asking between two reads is served the same sample.
+    func telemetry(leaseOwner: UUID? = nil, now: Date = Date()) -> TelemetryDTO {
         queue.sync {
-            let snapshot = freshSnapshotLocked()
+            let sample = sampleForClientLocked(now: now)
+            let snapshot = sample?.snapshot
             let profile = currentFanProfileLocked()
             let curveActive = profile != "auto" && profile != "manual"
             return TelemetryDTO(
-                timestamp: snapshot?.timestamp ?? Date(),
+                timestamp: sample?.sampledAt ?? now,
                 daemonVersion: PulseProtocolInfo.version,
                 profile: profile,
                 temperatures: (snapshot?.temperatures ?? []).compactMap { reading in
@@ -320,7 +322,7 @@ extension PulseDaemon {
                         stopped: stoppedFans.contains(index)
                     )
                 } : [],
-                power: powerReadingsLocked().compactMap { reading in
+                power: (sample?.power ?? []).compactMap { reading in
                     reading.value.flatMap { $0.isFinite ? PowerReadingDTO(key: reading.key, name: reading.name, value: $0, unit: reading.unit) : nil }
                 },
                 safety: SafetyStateDTO(
@@ -335,7 +337,11 @@ extension PulseDaemon {
                 onBattery: onBattery,
                 latestVersion: latestKnownVersion,
                 fanLease: fanLeaseLocked(owner: leaseOwner),
-                service: service
+                service: service,
+                sampleID: sample?.id,
+                nextSampleAt: nextSampleDateLocked(now: now),
+                smoothedGroups: sample?.smoothedGroups,
+                memory: sample?.memory
             )
         }
     }

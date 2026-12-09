@@ -179,6 +179,21 @@ public struct SafetyStateDTO: Codable, Equatable, Sendable {
     }
 }
 
+/// One temperature group (`Tp`, `Tg`…) smoothed by the daemon, so every
+/// client shows the same calm reading instead of each smoothing on its own
+/// clock. Sensors outside `FanTemperatureSample.plausibleCelsius` are left out.
+public struct SmoothedGroupDTO: Codable, Equatable, Sendable {
+    public var group: String
+    public var averageCelsius: Double
+    public var maximumCelsius: Double
+
+    public init(group: String, averageCelsius: Double, maximumCelsius: Double) {
+        self.group = group
+        self.averageCelsius = averageCelsius
+        self.maximumCelsius = maximumCelsius
+    }
+}
+
 public struct TelemetryDTO: Codable, Equatable, Sendable {
     public var timestamp: Date
     public var daemonVersion: String
@@ -204,6 +219,24 @@ public struct TelemetryDTO: Codable, Equatable, Sendable {
     public var fanLease: FanLeaseDTO?
     /// How the daemon was installed; nil from daemons that predate it (classic).
     public var service: DaemonServiceDTO?
+    /// The daemon's sample this telemetry was built from: every client asking
+    /// between two reads gets the same one. nil from daemons that predate it.
+    public var sampleID: UInt64?
+    /// When the daemon reads the sensors next; a client that asks just after
+    /// gets the next sample. nil from older daemons, or while it cannot read.
+    public var nextSampleAt: Date?
+    /// Temperature groups smoothed over `smoothingSeconds`, once for every client.
+    public var smoothedGroups: [SmoothedGroupDTO]?
+    /// Memory and swap, read with the sample.
+    public var memory: MemoryStatus?
+
+    /// Time constant of the daemon's temperature smoothing (`smoothedGroups`).
+    public static let smoothingSeconds: Double = 5
+
+    /// Whole-system power (PSTR) when available, else the SoC package (PDTR).
+    public var powerWatts: Double? {
+        (power.first { $0.key == "PSTR" } ?? power.first { $0.key == "PDTR" })?.value
+    }
 
     /// The interval in effect right now.
     public var currentSamplingInterval: Int? {
@@ -225,7 +258,11 @@ public struct TelemetryDTO: Codable, Equatable, Sendable {
         onBattery: Bool? = nil,
         latestVersion: String? = nil,
         fanLease: FanLeaseDTO? = nil,
-        service: DaemonServiceDTO? = nil
+        service: DaemonServiceDTO? = nil,
+        sampleID: UInt64? = nil,
+        nextSampleAt: Date? = nil,
+        smoothedGroups: [SmoothedGroupDTO]? = nil,
+        memory: MemoryStatus? = nil
     ) {
         self.timestamp = timestamp
         self.daemonVersion = daemonVersion
@@ -242,7 +279,30 @@ public struct TelemetryDTO: Codable, Equatable, Sendable {
         self.latestVersion = latestVersion
         self.fanLease = fanLease
         self.service = service
+        self.sampleID = sampleID
+        self.nextSampleAt = nextSampleAt
+        self.smoothedGroups = smoothedGroups
+        self.memory = memory
     }
+
+    /// How long a client waits before asking again: until just after the
+    /// daemon's next read, so it gets that sample and not the one before.
+    /// Without `nextSampleAt` (older daemon), the sampling interval or `fallback`.
+    public func pollDelay(now: Date = Date(), fallback: TimeInterval) -> TimeInterval {
+        Self.pollDelay(nextSampleAt: nextSampleAt, samplingInterval: currentSamplingInterval, now: now, fallback: fallback)
+    }
+
+    public static func pollDelay(nextSampleAt: Date?, samplingInterval: Int?, now: Date = Date(), fallback: TimeInterval) -> TimeInterval {
+        let interval = samplingInterval.map { TimeInterval(max(1, $0)) } ?? fallback
+        guard let nextSampleAt else { return interval }
+        let wait = nextSampleAt.timeIntervalSince(now) + Self.pollMargin
+        return min(max(wait, Self.minimumPollDelay), interval + 1)
+    }
+
+    /// After the daemon's read, so the new sample is there.
+    public static let pollMargin: TimeInterval = 0.15
+    /// A sample that is late (the read is due but not done) is asked for again this soon.
+    public static let minimumPollDelay: TimeInterval = 0.25
 }
 
 public struct FanCurveEntryDTO: Codable, Equatable, Sendable {

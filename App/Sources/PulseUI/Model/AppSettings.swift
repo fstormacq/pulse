@@ -362,17 +362,9 @@ public struct MenuBarConfiguration: Equatable, Sendable {
 /// when the visible text changes. macOS redraws every status item replica (per
 /// display and appearance) on each change.
 public struct MenuBarState: Equatable, Sendable {
-    /// Rounded readings (degrees, percents, gigabytes) follow the digit on screen,
-    /// with a small hysteresis at the rounding edge (see `settle`): the menu bar
-    /// shows what the popover shows instead of lagging it by a whole step.
-    public static let degreeMargin = 0.25
-    public static let percentMargin = 0.25
-    public static let gigabyteMargin = 0.02 * MemoryStatus.gigabyte
-    /// RPM and watts are shown unrounded and change every sample: a deadband keeps
-    /// the menu bar from redrawing each second (the popover shows no watts).
-    public static let rpmDeadband = 25.0
-    public static let powerDeadband = 0.5
-
+    /// Every reading is kept as shown (`ReadingRounding`, the steps `pulse status`
+    /// uses too): the state changes, and the status item redraws, only when a
+    /// digit on screen does, and both show the same digits for the same sample.
     public var cpuAverage: Double?
     public var cpuMaximum: Double?
     public var gpuAverage: Double?
@@ -402,17 +394,17 @@ public struct MenuBarState: Equatable, Sendable {
         latched: Bool
     ) -> MenuBarState {
         var next = self
-        next.cpuAverage = Self.settle(cpuAverage, cpu?.averageCelsius, step: 1, margin: Self.degreeMargin)
-        next.cpuMaximum = Self.settle(cpuMaximum, cpu?.maximumCelsius, step: 1, margin: Self.degreeMargin)
-        next.gpuAverage = Self.settle(gpuAverage, gpu?.averageCelsius, step: 1, margin: Self.degreeMargin)
-        next.gpuMaximum = Self.settle(gpuMaximum, gpu?.maximumCelsius, step: 1, margin: Self.degreeMargin)
-        next.fanRPM = Self.damp(fanRPM, fan?.actualRPM, Self.rpmDeadband)
-        next.fanPercent = Self.settle(fanPercent, fan.flatMap(PulseStore.percent), step: 1, margin: Self.percentMargin)
-        next.powerWatts = Self.damp(self.powerWatts, powerWatts, Self.powerDeadband)
-        next.memoryPercent = Self.settle(memoryPercent, memory?.usedPercent, step: 1, margin: Self.percentMargin)
-        next.memoryUsedBytes = Self.settleGigabytes(memoryUsedBytes, memory?.usedBytes)
-        next.memoryFreeBytes = Self.settleGigabytes(memoryFreeBytes, memory?.freeBytes)
-        next.swapBytes = Self.settleGigabytes(swapBytes, memory?.swapUsedBytes)
+        next.cpuAverage = cpu?.averageCelsius.flatMap(Self.shown(ReadingRounding.celsius))
+        next.cpuMaximum = cpu?.maximumCelsius.flatMap(Self.shown(ReadingRounding.celsius))
+        next.gpuAverage = gpu?.averageCelsius.flatMap(Self.shown(ReadingRounding.celsius))
+        next.gpuMaximum = gpu?.maximumCelsius.flatMap(Self.shown(ReadingRounding.celsius))
+        next.fanRPM = fan?.actualRPM.flatMap(Self.shown(ReadingRounding.rpm))
+        next.fanPercent = fan.flatMap(PulseStore.percent).flatMap(Self.shown(ReadingRounding.percent))
+        next.powerWatts = powerWatts.flatMap(Self.shown(ReadingRounding.watts))
+        next.memoryPercent = memory?.usedPercent.flatMap(Self.shown(ReadingRounding.percent))
+        next.memoryUsedBytes = memory.flatMap { Self.shown(ReadingRounding.gigabytes)($0.usedBytes) }
+        next.memoryFreeBytes = memory.flatMap { Self.shown(ReadingRounding.gigabytes)($0.freeBytes) }
+        next.swapBytes = memory.flatMap { Self.shown(ReadingRounding.gigabytes)($0.swapUsedBytes) }
         next.memoryPressure = memory?.pressure
         next.hasFan = fan != nil
         next.curveActive = curveActive
@@ -420,28 +412,9 @@ public struct MenuBarState: Equatable, Sendable {
         return next
     }
 
-    static func damp(_ shown: Double?, _ raw: Double?, _ deadband: Double) -> Double? {
-        guard let raw, raw.isFinite else { return nil }
-        guard let shown, abs(raw - shown) < deadband else { return raw }
-        return shown
-    }
-
-    /// Keeps the shown value until the raw one leaves the shown value's display step
-    /// (`step` wide, as rounded on screen) by more than `margin`. The text then matches
-    /// a fresh reading except within `margin` of a rounding edge, and jitter across
-    /// that edge does not flip it back and forth.
-    static func settle(_ shown: Double?, _ raw: Double?, step: Double, margin: Double) -> Double? {
-        guard let raw, raw.isFinite else { return nil }
-        guard let shown else { return raw }
-        let displayed = (shown / step).rounded() * step
-        return abs(raw - displayed) > step / 2 + margin ? raw : shown
-    }
-
-    /// `settle` with the step `Format.gigabytes` shows: 0.1 GB, or 1 GB from 100 GB.
-    static func settleGigabytes(_ shown: Double?, _ raw: Double?) -> Double? {
-        let value = (shown ?? 0) / MemoryStatus.gigabyte
-        let step = (value < 99.95 ? 0.1 : 1) * MemoryStatus.gigabyte
-        return settle(shown, raw, step: step, margin: gigabyteMargin)
+    /// The value as shown, or nil when it cannot be.
+    static func shown(_ round: @escaping (Double) -> Double) -> (Double) -> Double? {
+        { $0.isFinite ? round($0) : nil }
     }
 
     public struct Entry: Equatable, Sendable {
