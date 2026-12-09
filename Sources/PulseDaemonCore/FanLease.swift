@@ -141,6 +141,13 @@ extension PulseDaemon {
     private func restoreReplacedProfileLocked(owner: UUID) {
         guard let temporaryProfile, temporaryProfile.owner == owner else { return }
         self.temporaryProfile = nil
+        // The safety guard holds the fans (latched, or waiting for the Mac to stay
+        // cool): re-applying a curve now would trip it again. `restore_profile`
+        // already holds the original; the safety restore brings it back.
+        if safetyGuard.isLatched || safetyRestoreQuietSince != nil {
+            logger.notice("The stress test's connection ended during a safety trip: profile \(temporaryProfile.previous, privacy: .public) comes back once the Mac is cool")
+            return
+        }
         logger.notice("The stress test's connection ended: profile \(temporaryProfile.previous, privacy: .public) restored")
         applyRestoredProfileLocked(temporaryProfile.previous)
     }

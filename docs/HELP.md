@@ -110,7 +110,7 @@ When no rule applies, Pulse goes back to the profile you chose. Picking a profil
 
 A safety guard watches every sensor while Pulse drives the fans. If one stays above **100 °C** (**110 °C** for the chip's hot spots), or if no sensor can be read, it hands the fans back to macOS at once. It cannot be turned off.
 
-Pulse notifies you and keeps your profile aside. Once every sensor has stayed 5 °C below its limit for a minute (95 °C, 105 °C for hot spots), the profile comes back on its own. If the guard trips again within 10 minutes, the cooling cannot keep up with this load: the Mac stays on Auto until you pick a profile again. Check the Mac's vents and the curve. Automatic rules wait for that choice too.
+Pulse notifies you and keeps your profile aside. Once every sensor has stayed 5 °C below its limit for a minute (95 °C, 105 °C for hot spots), a curve profile comes back on its own. Manual fan speeds (`pulse fan set`) do not: the Mac stays on Auto until you set them again. If the guard trips again within 10 minutes, the cooling cannot keep up with this load: the Mac stays on Auto until you pick a profile again. Check the Mac's vents and the curve. Automatic rules wait for that choice too.
 
 ## Updates
 

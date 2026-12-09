@@ -204,6 +204,51 @@ final class SafetyProfileRestoreTests: XCTestCase {
         XCTAssertEqual(backend.values["F0Md"], [0])
     }
 
+    func testAStressTestEndingDuringTheTripLeavesTheRestoreToTheGuard() throws {
+        let (backend, daemon, clock) = makeDaemon()
+        try daemon.setFanProfile("balanced")
+        let stressTest = UUID()
+        try daemon.setFanProfile("performance", temporaryFor: stressTest)
+        trip(backend, daemon)
+        XCTAssertEqual(daemon.config.fan.restore_profile, "balanced", "the original, not the curve under test")
+        backend.writes.removeAll()
+
+        daemon.fanLeaseConnectionEnded(owner: stressTest)
+        daemon.queue.sync {}  // the end of a connection is handled asynchronously
+
+        XCTAssertTrue(backend.writes.isEmpty, "no curve re-applied then handed back again: \(backend.writes)")
+        XCTAssertNil(daemon.temporaryProfile)
+        XCTAssertEqual(daemon.config.fan.profile, "auto", "no curve on a hot Mac")
+        XCTAssertEqual(backend.values["F0Md"], [0])
+
+        backend.setTemperature(100)
+        daemon.evaluateFanSubsystemLocked()
+        clock.advance(60)
+        daemon.evaluateFanSubsystemLocked()
+
+        XCTAssertEqual(daemon.config.fan.profile, "balanced")
+        XCTAssertNil(daemon.config.fan.restore_profile)
+    }
+
+    func testAStressTestEndingDuringTheQuietPeriodLeavesTheRestoreToTheGuard() throws {
+        let (backend, daemon, clock) = makeDaemon()
+        try daemon.setFanProfile("balanced")
+        let stressTest = UUID()
+        try daemon.setFanProfile("performance", temporaryFor: stressTest)
+        trip(backend, daemon)
+        backend.setTemperature(100)
+        daemon.evaluateFanSubsystemLocked()
+        XCTAssertFalse(daemon.safetyGuard.isLatched)
+
+        daemon.fanLeaseConnectionEnded(owner: stressTest)
+        daemon.queue.sync {}
+        XCTAssertEqual(daemon.config.fan.profile, "auto", "the quiet period still runs")
+
+        clock.advance(60)
+        daemon.evaluateFanSubsystemLocked()
+        XCTAssertEqual(daemon.config.fan.profile, "balanced")
+    }
+
     // MARK: Helpers
 
     /// Two ticks at 111 °C on the Tp01 hot spot (ceiling 110).
