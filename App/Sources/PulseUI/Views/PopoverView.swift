@@ -416,7 +416,7 @@ struct HistoryChart: View {
                 Spacer()
                 LegendDot(color: .orange, text: "CPU avg")
                 if hasGPU {
-                    LegendDot(color: .purple, text: "GPU avg")
+                    LegendDot(color: .teal, text: "GPU avg")
                 }
                 if showsFan {
                     LegendDot(color: .accentColor, text: "Fan")
@@ -439,7 +439,7 @@ struct HistoryChart: View {
                 ForEach(history) { sample in
                     if let gpu = sample.gpuAverage {
                         LineMark(x: .value("Time", sample.date), y: .value("GPU", gpu), series: .value("Series", "GPU"))
-                            .foregroundStyle(.purple)
+                            .foregroundStyle(.teal)
                             .interpolationMethod(.monotone)
                     }
                 }
