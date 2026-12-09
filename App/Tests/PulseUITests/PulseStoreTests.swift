@@ -26,6 +26,24 @@ struct PulseStoreTests {
         #expect(store.history.map(\.date) == store.history.map(\.date).sorted())
     }
 
+    @Test func historyRecordsGPUAverage() async {
+        let store = await PulseStore.preview(samples: 5)
+        #expect(store.history.allSatisfy { $0.gpuAverage != nil })
+        #expect(store.history.last?.gpuAverage == store.gpu?.averageCelsius)
+    }
+
+    @Test func historyWithoutGPUGroupHasNoGPUAverage() async {
+        let store = await PulseStore.preview(SampleService(hasGPU: false), samples: 5)
+        #expect(store.gpu == nil)
+        #expect(store.history.count == 5)
+        #expect(store.history.allSatisfy { $0.gpuAverage == nil })
+    }
+
+    @Test func historySampleDefaultsGPUToNil() {
+        let sample = HistorySample(date: Date(), cpuAverage: 50, cpuMaximum: 60, fanPercent: 10)
+        #expect(sample.gpuAverage == nil)
+    }
+
     @Test func unavailableDaemonIsReadOnly() async {
         let store = PulseStore(service: SampleService(failing: true), fallback: nil)
         await store.refresh()

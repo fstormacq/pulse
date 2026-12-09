@@ -42,13 +42,17 @@ public final class SampleService: PulseService, @unchecked Sendable {
     /// `restartService` calls received.
     public private(set) var restarts = 0
 
+    /// Sends a `Tg` (GPU) temperature group; false mimics a Mac without one.
+    private let hasGPU: Bool
+
     public static let macMiniFans = [FanSpeedRange(minimumRPM: 1000, maximumRPM: 4900)]
     /// MacBook Pro M1 Pro (14"/16"): two fans with different maxima.
     public static let macBookProFans = [FanSpeedRange(minimumRPM: 1200, maximumRPM: 5779), FanSpeedRange(minimumRPM: 1200, maximumRPM: 6241)]
 
     public init(profile: String = "balanced", failing: Bool = false, conflicts: [FanControlConflict] = [], latched: Bool = false,
-                fanRanges: [FanSpeedRange] = SampleService.macMiniFans) {
+                fanRanges: [FanSpeedRange] = SampleService.macMiniFans, hasGPU: Bool = true) {
         self.fanRanges = fanRanges
+        self.hasGPU = hasGPU
         self.profile = profile
         self.failing = failing
         self.conflictList = conflicts
@@ -73,7 +77,7 @@ public final class SampleService: PulseService, @unchecked Sendable {
             let cpu = [48.6, 57.4, 59.6, 49.3, 58.1, 60.0, 49.2, 58.0, 49.1, 57.9, 60.6, 61.2].map { $0 + wave * 6 }
             let temperatures = zip(["Tp00", "Tp01", "Tp02", "Tp04", "Tp05", "Tp06", "Tp08", "Tp09", "Tp0C", "Tp0D", "Tp0E", "Tp3P"], cpu)
                 .map { TemperatureDTO(key: $0, group: "Tp", celsius: $1) }
-                + [("Tg0C", 41.0), ("Tg0D", 44.2), ("Tg0H", 43.9), ("Tg0P", 43.6)].map { TemperatureDTO(key: $0, group: "Tg", celsius: $1 + wave * 2) }
+                + (hasGPU ? [("Tg0C", 41.0), ("Tg0D", 44.2), ("Tg0H", 43.9), ("Tg0P", 43.6)] : []).map { TemperatureDTO(key: $0, group: "Tg", celsius: $1 + wave * 2) }
                 + [("Ts00", 36.3), ("Ts01", 36.3), ("Ts0M", 39.5)].map { TemperatureDTO(key: $0, group: "Ts", celsius: $1) }
             // Without a lease holder, a daemon that follows the app pauses the curve.
             let paused = followsApp && !leaseHeld && self.profile != "auto"
