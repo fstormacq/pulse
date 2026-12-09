@@ -118,13 +118,18 @@ extension PulseDaemon {
         return capped
     }
 
-    /// One 1 Hz tick: read temperatures once, then drive the fan subsystem.
-    func tickLocked() {
+    /// One tick: read the sensors once, then drive the fan subsystem.
+    func tickLocked(now: Date = Date()) {
         evaluateForegroundDischargeLocked()
         // Each SMC read blocks ~0.2 ms on the SMC and wakes the thread: a full
-        // snapshot is ~60 reads. Skip it when nothing consumes per-second
-        // temperatures; telemetry() refreshes on demand instead.
-        let samples = tickNeedsSamplesLocked() ? temperatureSamplesLocked() : []
+        // snapshot is ~60 reads. Skip it when nothing needs temperatures: no
+        // curve or guard, and no client watching (telemetry then reads on demand).
+        let needsSamples = tickNeedsSamplesLocked()
+        let watching = clientsWatchingLocked(now: now)
+        var samples: [FanTemperatureSample] = []
+        if needsSamples || watching, let sample = takeSampleLocked(now: now, forClients: watching), needsSamples {
+            samples = Self.fanSamples(sample.snapshot)
+        }
         evaluateFanSubsystemLocked(samples: samples)
     }
 
@@ -448,12 +453,12 @@ extension PulseDaemon {
     }
 
     private func temperatureSamplesLocked() -> [FanTemperatureSample] {
-        guard let reader else {
-            return []
-        }
-        let snapshot = reader.snapshot(includingBatteryAndPower: false)
-        lastSnapshot = snapshot
-        return snapshot.temperatures.compactMap {
+        guard let sample = takeSampleLocked(now: now(), forClients: false) else { return [] }
+        return Self.fanSamples(sample.snapshot)
+    }
+
+    static func fanSamples(_ snapshot: SensorSnapshot) -> [FanTemperatureSample] {
+        snapshot.temperatures.compactMap {
             $0.celsius.isFinite ? FanTemperatureSample(sensor: $0.key, celsius: $0.celsius) : nil
         }
     }

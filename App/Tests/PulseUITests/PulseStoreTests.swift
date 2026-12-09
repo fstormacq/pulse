@@ -168,12 +168,12 @@ struct MenuBarStateTests {
 
     @Test func smallFluctuationsDoNotChangeTheState() {
         let first = MenuBarState().updated(cpu: cpu(55.2, 70), gpu: gpu(40), fan: fan(1450), powerWatts: 6.2, curveActive: true, latched: false)
-        // 55.6 °C rounds to 56 but sits within the margin of the edge: no flip back and forth.
-        let jitter = first.updated(cpu: cpu(55.6, 70.5), gpu: gpu(40.6), fan: fan(1462), powerWatts: 6.5, curveActive: true, latched: false)
-        #expect(jitter == first, "jitter inside the deadbands must not redraw the menu bar")
+        // Same digits on screen (55°, 70°, 40°, 1450, 6.2W): nothing to redraw.
+        let jitter = first.updated(cpu: cpu(55.4, 70.3), gpu: gpu(40.4), fan: fan(1453), powerWatts: 6.24, curveActive: true, latched: false)
+        #expect(jitter == first, "jitter within a digit must not redraw the menu bar")
         let moved = first.updated(cpu: cpu(56.1, 70), gpu: gpu(40), fan: fan(1450), powerWatts: 6.2, curveActive: true, latched: false)
         #expect(moved != first)
-        #expect(moved.cpuAverage == 56.1)
+        #expect(moved.cpuAverage == 56)
     }
 
     @Test func roundedReadingsMatchAFreshReading() {
@@ -246,19 +246,25 @@ struct MenuBarStateTests {
         #expect(after.entries(swap).map(\.value) == [Format.gigabytes(0.17 * gb)])
     }
 
-    @Test func memoryJitterDoesNotRedraw() {
+    @Test func memoryRoundsLikeTheCommandLine() {
         let first = MenuBarState().updated(cpu: nil, fan: nil, memory: memory(used: 8 * gb, total: 16 * gb, swap: 1 * gb),
                                            curveActive: false, latched: false)
-        // 1.06 GB rounds to 1.1 but sits within the margin of the edge: no flip back and forth.
-        let jitter = first.updated(cpu: nil, fan: nil, memory: memory(used: 8.04 * gb, total: 16 * gb, swap: 1.06 * gb),
+        // Within the digit on screen: no change, so no redraw.
+        let jitter = first.updated(cpu: nil, fan: nil, memory: memory(used: 8.04 * gb, total: 16 * gb, swap: 1.04 * gb),
                                    curveActive: false, latched: false)
         #expect(jitter == first)
-        let nextDigit = first.updated(cpu: nil, fan: nil, memory: memory(used: 8.1 * gb, total: 16 * gb, swap: 1 * gb),
+        // Past it, the menu bar shows what `pulse status` shows for the same sample.
+        let nextDigit = first.updated(cpu: nil, fan: nil, memory: memory(used: 8.06 * gb, total: 16 * gb, swap: 1.06 * gb),
                                       curveActive: false, latched: false)
-        #expect(nextDigit.memoryUsedBytes == 8.1 * gb, "a new digit on screen must reach the menu bar")
-        let grown = first.updated(cpu: nil, fan: nil, memory: memory(used: 8 * gb, total: 16 * gb, swap: 1.2 * gb),
-                                  curveActive: false, latched: false)
-        #expect(grown.swapBytes == 1.2 * gb)
+        #expect(nextDigit.memoryUsedBytes == ReadingRounding.gigabytes(8.06 * gb))
+        #expect(nextDigit.entries(MenuBarConfiguration(items: [.swap])).map(\.value) == ["1.1G"])
+    }
+
+    @Test func fanAndPowerUseTheCommandLineSteps() {
+        let state = MenuBarState().updated(cpu: cpu(55.5, 71.4), fan: fan(2954), powerWatts: 6.24, curveActive: true, latched: false)
+        #expect(state.entries(MenuBarConfiguration(items: [.cpu, .fan, .power])).map(\.value) == ["56°", "2950", "6.2W"])
+        let same = state.updated(cpu: cpu(55.6, 71.3), fan: fan(2946), powerWatts: 6.21, curveActive: true, latched: false)
+        #expect(same == state, "the same digits: no redraw")
     }
 
     @Test func memoryPressureTintsTheMenuBarUnlessMonochrome() {

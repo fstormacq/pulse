@@ -98,6 +98,42 @@ final class CLITreeTests: XCTestCase {
         XCTAssertEqual(StatusWatch.delay(samplingInterval: 0), 1)
     }
 
+    func testPlainPulseIsTheLiveViewOnlyInATerminal() {
+        XCTAssertEqual(PulseCLI.defaultArguments([], stdoutIsTerminal: true), ["status", "--watch"])
+        XCTAssertEqual(PulseCLI.defaultArguments([], stdoutIsTerminal: false), [], "piped: one reading")
+        XCTAssertEqual(PulseCLI.defaultArguments(["status"], stdoutIsTerminal: true), ["status"], "pulse status stays one reading")
+        XCTAssertEqual(PulseCLI.defaultArguments(["--json"], stdoutIsTerminal: true), ["--json"])
+    }
+
+    func testWatchWakesJustAfterTheDaemonsNextRead() {
+        let now = Date()
+        XCTAssertEqual(StatusWatch.delay(samplingInterval: 2, nextSampleAt: now.addingTimeInterval(0.8), now: now), 0.95, accuracy: 0.001)
+    }
+
+    func testStatusUsesTheSamplesPowerMemoryAndSmoothing() {
+        let memory = MemoryStatus(totalBytes: 16 * MemoryStatus.gigabyte, appBytes: 4 * MemoryStatus.gigabyte, wiredBytes: 0,
+                                  compressedBytes: 0, swapUsedBytes: 0, swapTotalBytes: 0)
+        let telemetry = TelemetryDTO(
+            timestamp: Date(), daemonVersion: "2.0.0", profile: "auto",
+            temperatures: [TemperatureDTO(key: "Tp01", group: "Tp", celsius: 70)],
+            fans: [FanStatusDTO(index: 0, actualRPM: 2954, targetRPM: 2954, minimumRPM: 1000, maximumRPM: 5000, mode: "auto")],
+            curve: [], power: [PowerReadingDTO(key: "PSTR", name: "System Power", value: 6.24, unit: "W")],
+            safety: SafetyStateDTO(latched: false, ceilingCelsius: 100, lastTripReason: nil), lastError: nil,
+            samplingInterval: 2, sampleID: 42, nextSampleAt: Date(),
+            smoothedGroups: [SmoothedGroupDTO(group: "Tp", averageCelsius: 64.4, maximumCelsius: 66.6)], memory: memory
+        )
+        var report = StatusReport(telemetry: telemetry, daemon: .init(running: true, version: "2.0.0", message: nil), conflicts: [])
+        report.powerWatts = telemetry.powerWatts
+        report.thermal = PowerSnapshot(timestamp: Date(), thermalPressure: .nominal, cpu: CPUThrottleStatus(recorded: false),
+                                       packagePowerWatts: nil, systemPowerWatts: 30, inputVoltage: nil, inputCurrent: nil)
+        XCTAssertEqual(report.sampleID, 42)
+        XCTAssertEqual(report.memory, memory, "the daemon's memory reading, not the CLI's")
+        let text = report.humanDescription
+        XCTAssertTrue(text.contains("64 °C  max 67 °C"), text)
+        XCTAssertTrue(text.contains("2950 RPM"), text)
+        XCTAssertTrue(text.contains("6.2 W · thermal pressure"), "the sample's power, not the CLI's own read: \(text)")
+    }
+
     private func report(thermal: PowerSnapshot? = nil, battery: BatteryStatusDTO? = nil) -> StatusReport {
         var report = StatusReport(
             timestamp: Date(timeIntervalSince1970: 0), daemon: .init(running: true, version: "2.0.0", message: nil), profile: "balanced",
@@ -130,7 +166,7 @@ final class CLITreeTests: XCTestCase {
             lowerBound: 75, upperBound: 80, sleepPolicy: "x", message: nil, timeToEmptyMinutes: nil, timeToFullMinutes: 80
         )
         let text = report(thermal: thermal, battery: battery).humanDescription
-        XCTAssertTrue(text.contains("12.3 W · thermal pressure fair · CPU throttled to 80%"), text)
+        XCTAssertTrue(text.contains("12 W · thermal pressure fair · CPU throttled to 80%"), text)
         XCTAssertTrue(text.contains("72%  charging · limit 80 · 1h 20m to full"), text)
     }
 

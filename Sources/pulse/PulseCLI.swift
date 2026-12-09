@@ -79,10 +79,10 @@ struct PulseCLI: ParsableCommand {
         commandName: ProductIdentity.cliName,
         abstract: "Watch your Mac's temperatures and control its fans and battery.",
         discussion: """
-        Run \(ProductIdentity.cliName) on its own for an overview.
+        Run \(ProductIdentity.cliName) on its own for a live overview (Ctrl-C to quit).
 
         Examples:
-          \(ProductIdentity.cliName) status --watch
+          \(ProductIdentity.cliName) status
           \(ProductIdentity.cliName) profile balanced
           \(ProductIdentity.cliName) fan set 40%
           \(ProductIdentity.cliName) battery limit 80
@@ -101,7 +101,12 @@ struct PulseCLI: ParsableCommand {
             Darwin.exit(ExitCode.validationFailure.rawValue)
         }
         DaemonClient.outdatedDaemonHandler = DaemonAutoUpdate.update(installed:)
-        main(nil)
+        main(defaultArguments(Array(CommandLine.arguments.dropFirst()), stdoutIsTerminal: isatty(STDOUT_FILENO) == 1))
+    }
+
+    /// Plain `pulse` in a terminal is the live view; piped, a single reading.
+    static func defaultArguments(_ arguments: [String], stdoutIsTerminal: Bool) -> [String] {
+        arguments.isEmpty && stdoutIsTerminal ? ["status", "--watch"] : arguments
     }
 }
 

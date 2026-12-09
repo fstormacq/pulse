@@ -16,6 +16,11 @@ public final class SampleService: PulseService, @unchecked Sendable {
     /// One speed range per fan: Mac mini M4 by default, `macBookProFans` or `[]` (fanless MacBook Air).
     public var fanRanges: [FanSpeedRange]
     public var samplingInterval = 2
+    /// What a daemon from 2.0 adds to its sample: the next read, its smoothed
+    /// groups and memory. nil, like an older daemon.
+    public var nextSampleAt: Date?
+    public var smoothedGroups: [SmoothedGroupDTO]?
+    public var memory: MemoryStatus?
     public var batterySamplingInterval: Int?
     public var onBattery: Bool?
     /// Latest release reported by the daemon's update check.
@@ -104,7 +109,11 @@ public final class SampleService: PulseService, @unchecked Sendable {
                     ? FanLeaseDTO(held: leaseHeld, followsApp: followsApp, holders: leaseHeld ? 1 : 0,
                                   pausedProfile: paused ? self.profile : nil)
                     : nil,
-                service: service
+                service: service,
+                sampleID: UInt64(tick),
+                nextSampleAt: nextSampleAt,
+                smoothedGroups: smoothedGroups,
+                memory: memory
             )
         }
     }

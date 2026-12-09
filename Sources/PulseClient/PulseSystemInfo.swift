@@ -73,6 +73,41 @@ public struct TemperatureGroupSummary: Codable, Equatable, Sendable {
         }
         .sorted { (SensorGroups.sortKey(for: $0.group), $0.group) < (SensorGroups.sortKey(for: $1.group), $1.group) }
     }
+
+    /// `summarize`, with each group's average and maximum taken from the
+    /// daemon's smoothed values when it sends them, so every client shows the
+    /// same numbers. The hottest sensor and the counts stay those of the sample.
+    public static func summarize(_ temperatures: [TemperatureDTO], smoothed: [SmoothedGroupDTO]?) -> [TemperatureGroupSummary] {
+        let raw = summarize(temperatures)
+        guard let smoothed else { return raw }
+        return raw.map { summary in
+            guard summary.averageCelsius != nil, let group = smoothed.first(where: { $0.group == summary.group }) else { return summary }
+            var copy = summary
+            copy.averageCelsius = group.averageCelsius
+            copy.maximumCelsius = group.maximumCelsius
+            return copy
+        }
+    }
+}
+
+/// The steps `pulse status` and the app round readings to, so both show the
+/// same digits for the same sample (and the menu bar redraws only when one changes).
+public enum ReadingRounding {
+    public static let rpmStep = 10.0
+
+    public static func celsius(_ value: Double) -> Double { value.rounded() }
+    public static func percent(_ value: Double) -> Double { value.rounded() }
+    public static func rpm(_ value: Double) -> Double { (value / rpmStep).rounded() * rpmStep }
+    /// Tenths below 10 W, whole watts above.
+    public static func watts(_ value: Double) -> Double {
+        value < 9.95 ? (value * 10).rounded() / 10 : value.rounded()
+    }
+    /// Tenths of a gigabyte, whole gigabytes from 100 GB.
+    public static func gigabytes(_ bytes: Double) -> Double {
+        let value = bytes / MemoryStatus.gigabyte
+        let rounded = value < 99.95 ? (value * 10).rounded() / 10 : value.rounded()
+        return rounded * MemoryStatus.gigabyte
+    }
 }
 
 // MARK: - Conflicting fan controllers

@@ -84,3 +84,30 @@ final class TemperatureGroupSummaryTests: XCTestCase {
         XCTAssertEqual(board.inactiveCount, 1)
     }
 }
+
+final class SharedSampleSummaryTests: XCTestCase {
+    func testSmoothedGroupsReplaceTheAverageAndMaximumOnly() {
+        let temperatures = [TemperatureDTO(key: "Tp01", group: "Tp", celsius: 60), TemperatureDTO(key: "Tp02", group: "Tp", celsius: 70),
+                            TemperatureDTO(key: "Tg01", group: "Tg", celsius: 0)]
+        let summaries = TemperatureGroupSummary.summarize(
+            temperatures, smoothed: [SmoothedGroupDTO(group: "Tp", averageCelsius: 63, maximumCelsius: 66),
+                                     SmoothedGroupDTO(group: "Tg", averageCelsius: 40, maximumCelsius: 40)])
+        let cpu = summaries.first { $0.group == "Tp" }
+        XCTAssertEqual(cpu?.averageCelsius, 63)
+        XCTAssertEqual(cpu?.maximumCelsius, 66)
+        XCTAssertEqual(cpu?.hottestKey, "Tp02", "the hottest sensor is the sample's")
+        XCTAssertNil(summaries.first { $0.group == "Tg" }?.averageCelsius, "a group that is off now stays off")
+        XCTAssertEqual(TemperatureGroupSummary.summarize(temperatures, smoothed: nil), TemperatureGroupSummary.summarize(temperatures))
+    }
+
+    func testRoundingSteps() {
+        XCTAssertEqual(ReadingRounding.celsius(55.5), 56)
+        XCTAssertEqual(ReadingRounding.rpm(2954), 2950)
+        XCTAssertEqual(ReadingRounding.rpm(2955), 2960)
+        XCTAssertEqual(ReadingRounding.watts(6.24), 6.2)
+        XCTAssertEqual(ReadingRounding.watts(9.96), 10)
+        XCTAssertEqual(ReadingRounding.watts(23.4), 23)
+        XCTAssertEqual(ReadingRounding.gigabytes(1.06 * MemoryStatus.gigabyte), 1.1 * MemoryStatus.gigabyte, accuracy: 1)
+        XCTAssertEqual(ReadingRounding.gigabytes(127.4 * MemoryStatus.gigabyte), 127 * MemoryStatus.gigabyte)
+    }
+}

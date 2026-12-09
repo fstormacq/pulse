@@ -85,7 +85,8 @@ Modules are listed from the bottom of the dependency graph to the top.
 
 | File | What |
 |---|---|
-| `PulseProtocol.swift` | `PulseDaemonXPCProtocol`, the one XPC protocol of the daemon, and `TelemetryDTO`, the one-call snapshot the app polls. |
+| `PulseProtocol.swift` | `PulseDaemonXPCProtocol`, the one XPC protocol of the daemon, and `TelemetryDTO`, the one-call snapshot the app polls: the shared sample (`sampleID`, `nextSampleAt`, `smoothedGroups`, `memory`) and `pollDelay`, when a client asks again. |
+| `PulseMemory.swift` | Memory, swap and memory pressure (`host_statistics64`, `vm.swapusage`, `kern.memorystatus_vm_pressure_level`). No privileges needed: the daemon reads them with each sample, and the app and `pulse status` read them directly without a daemon (or from an older one). |
 | `DaemonProtocol.swift` | The DTOs shared by the CLI and the app (ping, fans, battery…) and the version comparison (`PulseProtocolInfo`). |
 | `DaemonService.swift` | `DaemonServiceKind`: whether `pulsed` runs as the app's service or as a classic install. |
 
@@ -97,8 +98,7 @@ Every method takes and returns JSON-encoded `Data` (`PulseXPCCoding`), so adding
 |---|---|
 | `DaemonClient.swift` | The XPC connection, a blocking `call` with a timeout, and the version checks (daemon older than the client, newer release available). |
 | `PulseDaemonClient.swift` | Pulse's calls on that connection. |
-| `PulseSystemInfo.swift` | Sensor groups (CPU `Tp*`, GPU `Tg*`, board `Ts*`) and summaries; detection of other fan apps. |
-| `PulseMemory.swift` | Memory, swap and memory pressure (`host_statistics64`, `vm.swapusage`, `kern.memorystatus_vm_pressure_level`). No privileges needed, so the app and `pulse status` read them directly, without the daemon. |
+| `PulseSystemInfo.swift` | Sensor groups (CPU `Tp*`, GPU `Tg*`, board `Ts*`) and summaries (with the daemon's smoothing when it sends it); `ReadingRounding`, the steps both clients round readings to; detection of other fan apps. |
 | `PulseStress.swift` | The stress test engine (CPU and Metal load, sampling, summary), used by `pulse stress` and the app. |
 | `PulseUpdates.swift` | `InstallChannel` (cask, formula, download, source) and `DaemonUpdateDecision` (when to replace the daemon). |
 | `DaemonEndpoint.swift` | Which install a client talks to (the app's service when launchd has it loaded, else the classic one), `DaemonInstallations` (what is installed, for `doctor`, `service status` and `service install`), and `LaunchdJobInfo` (`launchctl print`, to explain a service that does not answer). |
@@ -114,7 +114,7 @@ Every method takes and returns JSON-encoded `Data` (`PulseXPCCoding`), so adding
 | `Battery.swift` | The battery side: charge limit, charging and adapter control, foreground discharge, sleep and wake. Its own state lives in `BatteryRuntime` (`daemon.battery`). |
 | `Fans.swift` | The fan side: manual targets, auto, profiles, the 1 Hz tick, the safety guard, the reconciliation at start, and the fan status. |
 | `FanCurves.swift` | The fan curve runtime: compiling shapes, running the active curve at each read, the write dead band, handing fans back to macOS at 0 %, curve management and telemetry. |
-| `Sampling.swift` | The configurable sensor interval (1–5 s, slower on battery, every second near the safety ceiling). |
+| `Sampling.swift` | The configurable sensor interval (1–5 s, slower on battery, every second near the safety ceiling), and the shared sample: the one read every client is served (see below). |
 | `FanLease.swift` | The app's fan lease: curves pause (fans back to macOS, saved profile kept) when the last app holding a lease disconnects, and at start until the app reconnects, when `[fan] follow_app` is set (`pulse config follow-app`). Also puts back the profile a stress test replaced when its connection ends or at start (`[fan] restore_profile`). |
 | `AppService.swift` | The app's service: removes the classic install when it starts (`ClassicInstallMigration`), restarts on request after an app update (`restartService`), links `/usr/local/bin/pulse` to the app's CLI (`installCommandLineTool`). |
 | `XPCService.swift` | `XPCService`, which implements every method of `PulseDaemonXPCProtocol`, write authorization, and the listener delegate that owns what a connection holds. |
@@ -124,16 +124,26 @@ Every method takes and returns JSON-encoded `Data` (`PulseXPCCoding`), so adding
 
 At every sensor read, the daemon: reads a snapshot → checks the safety guard → runs the active curve for each fan (`FanCurveEngine`) → writes a fan only when the target moved enough (the dead band) or macOS took the fan back. Stopping or being uninstalled hands the fans back to macOS (SIGTERM hook); after a crash, launchd restarts the daemon and the reconciliation at start hands back any fan left in manual mode that no curve should drive.
 
+**One read, many readers.** The daemon is the only one to read the sensors, on its own clock, and every client is served the last read (`SharedSample`) until the next: `pulse status --watch`, the menu bar and the popover show the same numbers, never two reads taken at different moments.
+
+- A tick reads the sensors when a curve or the safety guard needs them, or while a client has asked in the last two intervals (plus 1.5 s). In auto with no client, nothing is read.
+- A request never reads, unless the sample is older than an interval and a second (no tick has read since): it then reads, and the next tick comes one interval after it.
+- The sample carries temperatures, fans, power, memory and each group's average and maximum smoothed over 5 s (`TelemetryDTO.smoothingSeconds`), computed once. A curve's own tick skips power and memory; the first request completes the sample.
+- Telemetry tells when the next read is (`nextSampleAt`, the first fire of the 1 Hz timer an interval after the last read). Clients ask 150 ms after it (`pollDelay`), and again 250 ms later if that read is late.
+- Both clients round with `ReadingRounding` (whole degrees and percents, 10 RPM, tenths of a watt below 10 W, tenths of a gigabyte). The menu bar keeps the rounded values, so it redraws only when a digit changes.
+- An older daemon sends none of this: clients then poll at its interval and read memory themselves, and the app smooths the menu bar itself.
+- `log stream --level debug --predicate 'category == "sampling"'` shows each read and each sample served, with the client's pid. `scripts/shared-sample-check.sh` checks it all on a real Mac.
+
 **The fan lease.** The app, while it runs, holds a lease over its XPC connection (`setFanLease`). When the connection ends, whatever the cause (quit, crash, `kill -9`, the app trashed), the daemon's `invalidationHandler` drops the lease, and when no holder is left it hands every fan back to macOS without touching the saved profile: the pause is the runtime override `runtimeFanProfile = "auto"`. Taking the lease again resumes the curve. Telemetry reports the lease per connection (`TelemetryDTO.fanLease`), so the app notices a new connection (daemon restarted or upgraded) and takes it again; an older daemon has no `fanLease`, and the app then never sends the method. The CLI never takes a lease, and with *Keep curves running when Pulse is closed* the app gives it up (`follow_app = false`): curves then run without the app, as before.
 
 ### `pulse`: the CLI
 
-The command tree is flat: `status` (the default), `profile`, `curve`, `fan`, `stress`, `battery`, `config`, `service`, `doctor`.
+The command tree is flat: `status` (the default: plain `pulse` in a terminal is `status --watch`, piped a single reading), `profile`, `curve`, `fan`, `stress`, `battery`, `config`, `service`, `doctor`.
 
 | File | What |
 |---|---|
 | `PulseCLI.swift` | The root command (ArgumentParser), the shared helpers (`CLIJSON`, daemon error mapping), and `main()`, which installs the daemon auto-update hook. |
-| `StatusCommand.swift` | `pulse status` (and plain `pulse`): the overview, `--watch`, `--json`. |
+| `StatusCommand.swift` | `pulse status`: the overview, `--watch` (plain `pulse` in a terminal), `--json`. |
 | `ProfileCommand.swift` | `pulse profile`: list or switch profiles. |
 | `CurveCommands.swift` | `pulse curve list|show|set|delete`, and `pulse stress`. |
 | `FanCommands.swift` | `pulse fan set` and `pulse fan auto`. |
@@ -159,7 +169,7 @@ The command tree is flat: `status` (the default), `profile`, `curve`, `fan`, `st
 
 | File | What |
 |---|---|
-| `PulseStore.swift` | The app's state: polls the daemon at its sensor interval, keeps a short history, exposes profiles, runs user actions. Observable, main actor; blocking calls run detached. |
+| `PulseStore.swift` | The app's state: polls the daemon just after each of its reads (`nextSampleAt`), keeps a short history, exposes profiles, runs user actions. Observable, main actor; blocking calls run detached. |
 | `PulseService.swift` | The `PulseService` protocol: `DaemonPulseService` (XPC) and `DirectSensorService` (read-only fallback). |
 | `SampleService.swift` | An in-memory `PulseService` with Mac mini readings, for tests, previews and snapshots. |
 | `UpdateCenter.swift` | New releases, and the app's service after an upgrade: when it runs another version than this copy of Pulse, the app asks it to restart, once, without a prompt. |
@@ -235,7 +245,7 @@ macOS pins the launcher's cdhash: if it changes, the service stops with `spawn f
 | `.github/workflows/pr-title.yml` | Pull requests into any branch but `main`: checks that the title follows the commit convention. Required only by `dev`. |
 | `.github/workflows/pr-main.yml` | Pull requests from `dev` into `main`: builds the release assets once, as a preview. |
 | `.github/workflows/release.yml` | Every push to `main`: publishes the preview's assets and updates the tap, without rebuilding. |
-| `scripts/hardware-campaign.sh`, `scripts/handback-check.sh`, `scripts/install-check.sh`, `scripts/campaign/`, `scripts/test-safety-notification.sh`, `scripts/gamemode-probe.sh` | Hardware tests and probes, run by hand on a real Mac. |
+| `scripts/hardware-campaign.sh`, `scripts/handback-check.sh`, `scripts/shared-sample-check.sh`, `scripts/install-check.sh`, `scripts/campaign/`, `scripts/test-safety-notification.sh`, `scripts/gamemode-probe.sh` | Hardware tests and probes, run by hand on a real Mac. |
 
 Pulse is signed with a self-signed certificate, without an Apple Developer account, and is not notarized. The Homebrew cask removes the quarantine attribute after installing, so Gatekeeper does not block the app. The running daemon keeps the `pulsed` it started with, which is why the app restarts its service after an upgrade (`UpdateCenter`) and the CLI replaces a classic one (`DaemonAutoUpdate`).
 
