@@ -74,6 +74,16 @@ public final class PulseDaemon: @unchecked Sendable {
     var stoppedFans: Set<Int> = []
     var now: @Sendable () -> Date = { Date() }
     var lastSafetyTripReason: String?
+    /// A safety trip set the profile aside (`restore_profile`); it comes back once
+    /// the latch releases and the Mac stays cool (Fans.swift). False after a
+    /// non-thermal hand-back, repeated trips, or an explicit choice by the user.
+    var safetyRestoresProfile = false
+    /// Start of the cool period that must last before that restore.
+    var safetyRestoreQuietSince: Date?
+    /// Recent guard trips, for `FanSafetyGuard.repeatedTripWindowSeconds`.
+    var safetyTripDates: [Date] = []
+    /// Ticks in a row where applying the fan policy failed.
+    var consecutiveFanPolicyFailures = 0
     /// When the battery policy last ran (`daemonStatus`).
     var lastEvaluation: Date?
     var lastError: String?

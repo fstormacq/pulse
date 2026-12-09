@@ -26,6 +26,8 @@ Why these merge methods:
 
 After a release, `dev` already contains everything on `main`: there is nothing to sync back.
 
+A large change can be split into **stacked pull requests**: an integration branch (`feat/…`) with its own pull request into `dev`, and smaller pull requests into that branch. The tests and the title check run on those too, so each step is checked, but only `dev` requires them: a stacked pull request can be merged red, and the one into `dev` cannot.
+
 ## Pull request titles
 
 The title of a pull request into `dev` becomes a commit on `dev`, so it follows [Conventional Commits](https://www.conventionalcommits.org/):
