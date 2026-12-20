@@ -1,6 +1,6 @@
 # Pulse : plan détaillé des étapes restantes
 
-Ce document complète la [feuille de route](ROADMAP.md). Il précise comment chaque étape sera menée. **On le réévalue entre deux étapes** : on y note ce qui a été appris et les problèmes rencontrés, puis on ajuste les étapes suivantes (section « Journal de réévaluation » en bas).
+Ce document complète la [feuille de route 1.x](archive/ROADMAP-1.x.md), archivée à la 1.3.0 ; la feuille de route en cours est [ROADMAP.md](ROADMAP.md). Il précise comment chaque étape sera menée. **On le réévalue entre deux étapes** : on y note ce qui a été appris et les problèmes rencontrés, puis on ajuste les étapes suivantes (section « Journal de réévaluation » en bas).
 
 Ordre : **A** (vrai fork GitHub), puis **3a → 3f** (éditeur), puis **4a → 4f** (finitions).
 
