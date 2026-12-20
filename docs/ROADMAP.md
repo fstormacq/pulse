@@ -1,14 +1,14 @@
 # Pulse : feuille de route
 
-Pulse est une app de barre des menus et un CLI (`pulse`) pour surveiller les températures et piloter les ventilateurs des Mac Apple Silicon. Elle est née d'un fork de [smctl](https://github.com/leaperone/smctl). Depuis la 2.0, le code hérité est celui de Pulse, développé indépendamment.
+Pulse est une app de barre des menus et un CLI (`pulse`) pour surveiller les températures et piloter les ventilateurs des Mac Apple Silicon. Elle est construite sur [smctl](https://github.com/leaperone/smctl).
 
 ## 1. Organisation du code
 
 | Couche | Contenu | Règle |
 |---|---|---|
-| **Hérité de smctl** | SMCCore, PolicyEngine (moteur de courbes, garde-fou), contrôle de la batterie | Code de Pulse depuis la 2.0 : on le modifie librement. Les changements utiles de smctl sont repris un par un (voir [ARCHITECTURE](ARCHITECTURE.md#relationship-with-smctl)). La 2.0 a retiré Sentry, les alertes, le contrôle d'écran et les commandes `sensors`, `power` et `debug` |
+| **smctl d'origine** | SMCCore, PolicyEngine, daemon, CLI, batterie, écran, alertes | On l'étend sans rien supprimer. Les mises à jour arrivent par `git merge upstream/main` |
 | **Extensions génériques** | Courbes en %, formes de courbe, motifs de capteurs, EMA, zone morte d'écriture | Commits isolés et testés, qu'on peut proposer en PR à smctl |
-| **Pulse uniquement** | App de barre des menus, éditeur, CLI (réécrite en 2.0), daemon découpé en sous-systèmes, packaging | Nouveaux dossiers et modules |
+| **Pulse uniquement** | App de barre des menus, éditeur, `pulse status`, packaging | Nouveaux dossiers et modules |
 
 Tous les noms et identifiants (CLI, daemon, XPC, chemins, logs) sont regroupés dans `Sources/ProductIdentity/ProductIdentity.swift`.
 
@@ -58,31 +58,29 @@ On accepte des motifs (`"Tp*"` pour les hotspots CPU, `"Tg*"` pour le GPU, `"Ts*
 - Zone morte d'écriture : on n'écrit plus dans le SMC que si l'écart dépasse environ 1 % ou 50 RPM, ou si macOS a repris le contrôle.
 
 ### 2.6 Presets
-« Auto système », plus « Silencieux », « Équilibré » et « Performance », intégrés et non modifiables. Chacun propose une action « Dupliquer ». `quiet` et `full` (smctl) restent utilisables, sans être proposés. Les noms réservés sont protégés par la validation.
+« Auto système », plus « Silencieux », « Équilibré », « Performance » et « Maximum », intégrés et non modifiables. Chacun propose une action « Dupliquer ». `quiet` et `full` (smctl) restent disponibles. Les noms réservés sont protégés par la validation.
 
 ### 2.7 Communication app ↔ daemon
 - Nouvelles méthodes XPC : `getTelemetry` (instantané en cache, un seul appel), `listFanCurves`, `upsertFanCurve`, `deleteFanCurve`, `previewFanCurve`.
-- Le daemon lit les capteurs toutes les `[fan] interval` secondes (1 à 5, 2 par défaut, réglable par un slider dans l'app et par `pulse config interval`), avec un rythme optionnel sur batterie (`battery_interval`) que le daemon applique seul au branchement ou débranchement, et chaque seconde près du plafond du garde-fou.
-- Depuis la 2.0, le daemon lit seul, sur son horloge, et sert le même échantillon à tous les clients (`sampleID`, `nextSampleAt`) : la CLI, la barre des menus et le popover affichent les mêmes valeurs au même moment. Les clients redemandent juste après la lecture suivante. En auto sans client, rien n'est lu. On n'utilise pas de push XPC : la complexité n'en vaut pas la peine.
+- Le daemon lit les capteurs toutes les `[fan] interval` secondes (1 à 5, 2 par défaut, réglable par un slider dans l'app et par `pulse fan interval`), avec un rythme optionnel sur batterie (`battery_interval`) que le daemon applique seul au branchement ou débranchement, et chaque seconde près du plafond du garde-fou. L'app l'interroge au même rythme. On n'utilise pas de push XPC : la complexité n'en vaut pas la peine.
 - Sans daemon, l'app lit les capteurs directement via SMCCore, en mode surveillance seule.
 
 ### 2.8 CLI `pulse`
-Réécrite en 2.0 : des commandes à un seul niveau, sans alias pour les noms 1.x (chacun indique sa remplaçante et sort avec le code 64).
-- `pulse` seul, dans un terminal : vue en direct (`status --watch`) ; `pulse status` : vue d'ensemble pour le SSH.
-- `pulse profile`, `pulse curve list|show|set|delete`, `pulse fan set|auto`.
-- `pulse stress <profil>…` : stress test pour régler une courbe (charge CPU + GPU, relevés, comparaison entre profils). Le même moteur sert à l'app.
-- `pulse battery`, `pulse config`, `pulse service install|uninstall|restart|status|logs`, `pulse doctor`.
-- `--json` est disponible pour tout ce qui affiche quelque chose.
+- Tout l'existant de smctl est conservé.
+- `pulse status` : vue d'ensemble pour le SSH.
+- `pulse fan curve list|show|set|delete|preview` : gestion des courbes.
+- `pulse fan stress <profil>…` : stress test pour régler une courbe (charge CPU + GPU, relevés, comparaison entre profils). Le même moteur sert à l'app.
+- `--json` est disponible partout.
 
 ### 2.9 App
 - **Interface** : SwiftUI, `MenuBarExtra(.window)`, Observation. L'éditeur utilise Swift Charts.
 - **Cible** : macOS 26 ou plus pour l'app ; le package reste en macOS 14.
 - **Projet** : package SwiftPM séparé dans `App/` (macOS 26), qui dépend du package principal. `App/Package.swift` s'ouvre dans Xcode ; `scripts/build-app.sh` assemble `dist/Pulse.app`. Pas de XcodeGen.
 - **Barre des menus** : `NSStatusItem` + `NSPopover` en AppKit, avec les vues en SwiftUI. `MenuBarExtra` redessinait l'élément à chaque mise à jour de la scène (environ 3,6 % de CPU au repos).
-- **Packaging** : `pulse` et `pulsed` sont embarqués dans `Contents/Helpers/`. Depuis la 1.3, l'app installe le service par `SMAppService.daemon`, approuvé une fois dans Réglages Système › Ouverture ; un lanceur stable (`pulse-launcher`) exécute le `pulsed` de l'app. Sans l'app, `sudo pulse service install`. Lancement à l'ouverture de session via `SMAppService.mainApp`, et `LSUIElement` pour ne pas apparaître dans le Dock.
-- **Signature** : sans compte développeur Apple, par un certificat auto-signé du mainteneur (« Pulse Code Signing »). Le lanceur n'exécute qu'un `pulsed` signé par ce certificat. Détail dans [CONTRIBUTING](../CONTRIBUTING.md#signing).
+- **Packaging** : `pulse` et `pulsed` sont embarqués dans `Contents/Helpers/`. L'installation du service passe par `pulse daemon install` avec les droits administrateur. Lancement à l'ouverture de session via `SMAppService.mainApp`, et `LSUIElement` pour ne pas apparaître dans le Dock.
+- **Signature** : ad hoc, sans compte développeur Apple. Les écritures sont autorisées aux comptes admin (vérifié sous macOS 27.2).
 - **Distribution** : release GitHub et tap Homebrew `fstormacq/tap`, avec le cask `pulse` (l'app et le CLI ; il retire la quarantaine) et la formule `pulse-cli` (CLI et daemon). Chaque merge dans `main` qui contient un `feat`, un `fix` ou un `perf` publie une version, calculée à partir des commits (`.github/workflows/release.yml`, `Makefile`).
-- **Mises à jour** : l'app et le CLI signalent les nouvelles versions. Après une mise à jour, l'app relance son service avec sa nouvelle version, sans mot de passe (depuis la 1.3). Avec la CLI seule, le daemon est remplacé via `sudo`. Jamais de retour à une version plus ancienne.
+- **Mises à jour** : l'app et le CLI signalent les nouvelles versions. Après une mise à jour, ils remplacent le daemon par leur version (mot de passe admin, une fois), sans jamais revenir à une version plus ancienne.
 
 ### 2.10 Conflits
 On détecte les autres contrôleurs de ventilateurs (daemon smctl, TG Pro, Macs Fan Control). On affiche un avertissement, sans rien désinstaller automatiquement.
@@ -97,7 +95,7 @@ Le déroulé détaillé de chaque étape restante, réévalué entre deux étape
 - [x] **Phase 1c, CLI** : `pulse status`, `pulse fan curve …`, détection des conflits
 - [x] **Phase 2, app de barre des menus** : package `App/`, libellé, popover, sélecteur de profil, installation du service, réglages, option monochrome pour la barre des menus (au repos : environ 0,2 % de CPU, 19 Mo)
 - [x] **Phase 3, éditeur** : onglet Courbes, graphique interactif (formes, poignées, raideur, points), aperçu live, bascule %/RPM, réglages d'entrée et de réponse, annuler/rétablir, protection des modifications non enregistrées (au repos : environ 0,1 % de CPU, 18 Mo ; détail dans [PLAN.md](PLAN.md))
-- [x] **Phase 4, finitions** (détail et état dans [PLAN.md](PLAN.md)) :
+- [ ] **Phase 4, finitions** (détail et état dans [PLAN.md](PLAN.md)) :
   - [x] 4a : notification quand le garde-fou se déclenche et quand il se relâche
   - [x] 4b : lancement au login (le test après redémarrage est rattaché à la 4e)
   - [x] 4c : déclencheurs selon l'état du système (app ou jeu ouvert, mode économie d'énergie, batterie ou secteur)
@@ -105,9 +103,7 @@ Le déroulé détaillé de chaque étape restante, réévalué entre deux étape
   - [x] 4e : campagne de tests matériels, sur le MacBook et le Mac mini
   - [x] 4g : stress test pour régler les courbes, dans l'app (bouton « Stress Test… », graphiques en direct, comparaison avec l'essai précédent) et en CLI (`pulse fan stress`)
   - [x] 4f : 1.0, partie code : profilage, intervalle de collecte de 1 à 5 s (avec un rythme sur batterie), fenêtre gardée au premier plan après le mot de passe, CI pour `App/`, aide utilisateur (`docs/HELP.md`, ouverte depuis le popover)
-  - [x] 4h : publication de la 1.0.0 (release GitHub et tap Homebrew, version calculée à partir des commits, détection des nouvelles versions, mise à jour automatique du daemon ; détail dans [PLAN.md](PLAN.md))
-- [x] **Versions 1.1 à 1.3** : mémoire dans la barre des menus et le popover, barre des menus réorganisable, ventilateurs rendus à macOS quand Pulse quitte, installation du service par l'approbation de macOS (notes dans [release-notes](release-notes/))
-- [ ] **Pulse 2.0** : cœur hérité de smctl devenu celui de Pulse, nouvelle CLI sans alias, une seule lecture des capteurs pour tous les clients, garde-fou qui rend le profil après refroidissement, courbe GPU dans l'historique (détail dans [PLAN.md](PLAN.md#refonte-du-cœur-hérité-de-smctl-et-nouvelle-cli-pulse-20), notes dans [2.0.0](release-notes/2.0.0.md))
+  - [ ] 4h : publication de la 1.0.0 (release GitHub et tap Homebrew, version calculée à partir des commits, détection des nouvelles versions, mise à jour automatique du daemon ; détail dans [PLAN.md](PLAN.md))
 
 ## 4. Tests
 
@@ -151,7 +147,8 @@ On rejoue des traces enregistrées (repos, compilation, pics) avec chaque preset
 
 | Risque | Parade |
 |---|---|
-| Une mise à jour de macOS modifie le SMC | Dégradation en lecture seule, reprise ponctuelle des correctifs de smctl (macOS 27 a déjà retiré le contrôle de la charge : limite de macOS affichée en lecture seule) |
+| Une mise à jour de macOS modifie le SMC | Dégradation en lecture seule, suivi d'upstream |
 | Le sérialiseur TOML casse la config | Tests aller-retour, écriture atomique |
+| Conflits de merge dans `Daemon.swift` | Ajouts regroupés dans des extensions de fichiers séparés |
 | Chemin `Ftst` (MacBook M3/M4) non validé | Le MacBook Pro M1 Pro n'a pas de `Ftst` (chemin direct, validé). `pulse doctor --test-fans` permettra de valider `Ftst` sur un M3/M4 |
-| Signature auto-signée refusée par un futur macOS | Passage à un compte développeur |
+| Signature ad hoc refusée par un futur macOS | Passage à un compte développeur |
