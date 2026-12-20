@@ -136,7 +136,7 @@ Releases can't be built until this is done: the release preview fails with a mes
 - Explain **why** in comments, not what. Keep comments up to date when you change the code next to them.
 - Pulse started from [smctl](https://github.com/leaperone/smctl) but no longer merges it: change the inherited files when that gives the simplest code. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#relationship-with-smctl) explains how smctl changes are picked up.
 - Product names and paths (CLI name, daemon label, config path, URLs) live only in `Sources/ProductIdentity/ProductIdentity.swift`.
-- User-facing text is in English, short and concrete. The design notes in `docs/ROADMAP.md` and `docs/PLAN.md` are in French; smctl's original notes in `docs/smctl/` are in Chinese.
+- User-facing text is in English, short and concrete. The design notes in `docs/ROADMAP.md`, `docs/PLAN.md` and `docs/archive/` are in French; smctl's original notes in `docs/smctl/` are in Chinese.
 
 ## Reporting bugs
 

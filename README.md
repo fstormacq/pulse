@@ -359,7 +359,7 @@ pulse CLI ───────────────────────�
 
 - `Sources/`: the core package: SMC access, policy engine, daemon, XPC protocol and client, CLI.
 - `App/`: the menu bar app, a separate SwiftPM package (open `App/Package.swift` in Xcode).
-- Details, tests and tools: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Design notes and history: [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/PLAN.md](docs/PLAN.md) (in French).
+- Details, tests and tools: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Roadmap: [docs/ROADMAP.md](docs/ROADMAP.md). Design notes and history: [docs/PLAN.md](docs/PLAN.md) and [the 1.x roadmap](docs/archive/ROADMAP-1.x.md). All three are in French.
 
 </details>
 

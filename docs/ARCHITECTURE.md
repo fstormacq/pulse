@@ -300,5 +300,5 @@ Pulse started as a fork of [leaperone/smctl](https://github.com/leaperone/smctl)
 ## Further reading
 
 - [docs/HELP.md](HELP.md): what each setting does, for users.
-- [docs/ROADMAP.md](ROADMAP.md) and [docs/PLAN.md](PLAN.md): technical choices, the step-by-step plan and its journal (in French).
+- [docs/ROADMAP.md](ROADMAP.md): what remains to do and to check after 2.0. [docs/PLAN.md](PLAN.md) and [docs/archive/ROADMAP-1.x.md](archive/ROADMAP-1.x.md): the technical choices up to 1.3, the step-by-step plan and its journal. All in French.
 - [docs/smctl/](smctl/README.md): smctl's original README, design, research and field notes (mostly in Chinese), kept for reference.
