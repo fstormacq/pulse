@@ -63,10 +63,11 @@ The version is never committed. `Sources/ProductIdentity/PulseVersion.swift` hol
 - **Tests** for any logic you add or change. Run both packages: `make test`.
 - **Screenshots** for any visible change to the app, in light and dark mode. `swift run --package-path App PulseSnapshots <dir>` renders every screen with sample data; add a case there if your screen is new. If the change shows in the README, run `make readme-images`: it regenerates the README's screenshots in both appearances.
 - **No regression in idle CPU.** For changes to the app's views or polling, run `swift run -c release --package-path App PulseBench 20`. Every "closed" phase must stay under 1 % CPU.
-- **Docs** that follow the change: [README.md](README.md) for what users see first, [docs/HELP.md](docs/HELP.md) for what a setting does (its numbers are checked by `HelpDocumentTests`).
+- **Docs** that follow the change: [README.md](README.md) for what users see first, [docs/HELP.md](docs/HELP.md) for what a setting does (its numbers are checked by `HelpDocumentTests`). The **Docs** check (`make check-docs`) runs every `pulse …` command the docs show against the CLI's own help, and follows every relative link and anchor. It cannot check what a sentence claims: say how you checked it in the pull request.
 - **The hardware you tested on**, for anything that writes to the SMC (see below).
+- **What you verified, and what you did not.** Each claim in the description and in the docs you changed comes with how it was checked: a command and its result, a file and line, a Mac. What could not be checked is listed as such. A sentence taken from another pull request or an issue is checked again, not copied.
 
-The [pull request template](.github/pull_request_template.md) lists these as checkboxes.
+The [pull request template](.github/pull_request_template.md) has a section for each.
 
 ## Testing on real hardware
 
