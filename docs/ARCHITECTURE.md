@@ -234,11 +234,12 @@ macOS pins the launcher's cdhash: if it changes, the service stops with `spawn f
 
 | Path | What |
 |---|---|
-| `Makefile` | Entry points: `build`, `test`, `app`, `package`, `next-version`, `notes`, `tap`, `release`. `make help` lists them. |
+| `Makefile` | Entry points: `build`, `test`, `check-docs`, `app`, `package`, `next-version`, `notes`, `tap`, `release`. `make help` lists them. |
 | `scripts/build-app.sh` | Builds `dist/Pulse.app`: the app with `pulse` and `pulsed` in `Contents/Helpers`, the launcher and the service's property list, signed with the release or development certificate (ad hoc without one, and then without the service). |
 | `scripts/signing/`, `packaging/launcher/` | The signing identities, the launcher's build and check, and the committed release launcher (see [CONTRIBUTING.md](../CONTRIBUTING.md#signing)). |
 | `scripts/set-version.sh`, `scripts/next-version.sh`, `scripts/release-notes.sh` | The version for a build, the next version from the commits, the release notes. |
 | `scripts/package.sh` | The release assets and their checksums in `dist/release/`. |
+| `scripts/check-docs.py` (`make check-docs`) | Checks the docs against the code: every `pulse …` command and option they show exists in the built CLI, and every relative link and anchor leads somewhere. Run by the **Docs** check on every pull request. |
 | `scripts/readme-images.sh` (`make readme-images`) | Regenerates the README's screenshots, light and dark, from `PulseSnapshots`, and checks that each has both versions. |
 | `scripts/update-tap.sh`, `packaging/homebrew/` | The cask and formula templates, rendered into the tap for a version. |
 | `.github/workflows/pr-dev.yml` | Pull requests into `dev`, and into any other branch but `main` (stacked pull requests): the tests of both packages, the only ones a change gets (skipped for documentation only). Required only by `dev`. |

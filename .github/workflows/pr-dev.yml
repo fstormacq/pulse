@@ -75,3 +75,15 @@ jobs:
         # Mock-based by design: CI VMs have no AppleSMC service, and the app's
         # tests run on SampleService fakes (no SMC, no daemon, no privileges).
         run: make test
+
+  docs:
+    name: Docs
+    # Every pull request, documentation only included: that is when the docs
+    # change. Each `pulse …` shown in the docs must exist in the CLI built
+    # here, and each relative link must lead somewhere (scripts/check-docs.py).
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the docs against the CLI
+        run: make check-docs

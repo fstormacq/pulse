@@ -37,4 +37,4 @@ Il ne décrit pas le fonctionnement de Pulse. Le code est décrit dans [ARCHITEC
 |---|---|
 | Une mise à jour de macOS modifie le SMC. macOS 27 a déjà retiré le contrôle de la charge | Dégradation en lecture seule (la limite de macOS est affichée). Reprise ponctuelle des correctifs de smctl : dernier relevé dans [ARCHITECTURE](ARCHITECTURE.md#relationship-with-smctl) |
 | Un futur macOS refuse une signature faite sans compte développeur Apple | Passage à un compte développeur ([CONTRIBUTING, Signing](../CONTRIBUTING.md#signing)) |
-| La documentation dérive du code | Les règles ci-dessus |
+| La documentation dérive du code | Les règles ci-dessus, et la vérification **Docs** en CI (`make check-docs`) : commandes, options et liens. Elle ne vérifie pas le sens des phrases : chaque PR dit ce qui a été vérifié et comment |
