@@ -22,9 +22,9 @@ Nobody pushes to `dev` or `main` directly.
 Why these merge methods:
 
 - **Squash into `dev`** turns each pull request into one commit whose message is the pull request's title. That commit is what the release reads to compute the version and write the notes (see [Versions](#versions)), so its title must follow the convention, and only the title matters.
-- **Merge commit into `main`** keeps `main` and `dev` on the same history. A rebase or squash would create new commits on `main` that `dev` never had, and the two branches would diverge after the first release.
+- **Merge commit into `main`** keeps `main` on `dev`'s code. Each release adds one merge commit to `main`, and nothing else: its second parent is the head of `dev`, which the release uses to find the files the preview built. A rebase or squash would instead copy `dev`'s changes into new commits that `dev` never had, and every later release would merge the same changes twice, at the risk of conflicts.
 
-After a release, `dev` already contains everything on `main`: there is nothing to sync back.
+After a release, `dev` already holds all of `main`'s code: there is nothing to sync back. GitHub still shows `dev` a few commits behind `main`: those are the release merge commits, which only `main` has, and they change no file. The release tags sit on those merge commits, so `git describe` on `dev` names an older tag. The release workflows read the tags from the merge with `main`, so the version they compute is right. Don't bring `main` back into `dev`: there is no code to bring, and a pull request into `dev` is squashed, so it would only add an empty commit.
 
 A large change can be split into **stacked pull requests**: an integration branch (`feat/…`) with its own pull request into `dev`, and smaller pull requests into that branch. The tests and the title check run on those too, so each step is checked, but only `dev` requires them: a stacked pull request can be merged red, and the one into `dev` cannot.
 
