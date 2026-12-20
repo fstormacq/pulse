@@ -1,6 +1,6 @@
 import Foundation
-import SMCtlClient
-import SMCtlProtocol
+import PulseClient
+import PulseProtocol
 import Testing
 @testable import PulseUI
 
@@ -89,7 +89,7 @@ struct UpdateCenterTests {
         let restarter = FakeRestarter()
         let services: [DaemonServiceDTO?] = [
             nil,                                                                  // a daemon before 1.3: classic
-            DaemonServiceDTO(kind: .classic),                                     // pulse daemon install
+            DaemonServiceDTO(kind: .classic),                                     // pulse service install
             DaemonServiceDTO(kind: .app, appBundlePath: "/Users/me/dev/dist/Pulse.app"),  // another copy of Pulse
             DaemonServiceDTO(kind: .app, appBundlePath: nil)                      // started without the launcher's path
         ]

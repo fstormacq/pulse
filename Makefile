@@ -1,6 +1,6 @@
 # Pulse — build, package and release.
 #
-# CI runs the same targets (`make test` in pr-dev.yml, `make package` in
+# CI runs the same targets (`make test` and `make check-docs` in pr-dev.yml, `make package` in
 # pr-main.yml), so a release can be reproduced locally. `make release` is the manual fallback.
 
 VERSION ?=
@@ -8,7 +8,7 @@ TAP_DIR ?= $(CURDIR)/../homebrew-tap
 REPO    := fstormacq/pulse
 
 .DEFAULT_GOAL := help
-.PHONY: help build test app readme-images package next-version notes tap release clean
+.PHONY: help build test check-docs app readme-images package next-version notes tap release clean
 
 define require-version
 	@test -n "$(VERSION)" || { echo "error: pass VERSION=x.y.z (make next-version suggests one)"; exit 1; }
@@ -24,6 +24,10 @@ build: ## Build pulse and pulsed (debug)
 test: ## Run the tests of both packages
 	swift test
 	swift test --package-path App
+
+check-docs: ## Check the commands and links in the docs against the CLI
+	swift build --product pulse
+	scripts/check-docs.py .build/debug/pulse
 
 app: ## Build dist/Pulse.app (development version)
 	scripts/build-app.sh

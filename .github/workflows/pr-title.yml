@@ -2,10 +2,12 @@ name: Pull request title
 
 # A pull request into dev is squash-merged: its title becomes the commit on dev,
 # which decides the next version (scripts/next-version.sh) and appears in the
-# release notes. See CONTRIBUTING.md.
+# release notes. See CONTRIBUTING.md. Pull requests into other branches are
+# checked too, so a stacked one is ready to target dev; not those into main,
+# whose release titles do not follow the convention.
 on:
   pull_request:
-    branches: [dev]
+    branches-ignore: [main]
     types: [opened, edited, synchronize, reopened]
 
 permissions:

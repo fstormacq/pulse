@@ -194,6 +194,11 @@ public struct KeyCatalog {
             return true
         } catch SMCError.notFound {
             return false
+        } catch SMCError.notPrivileged {
+            // Expected for every client that is not root (the CLI, the app):
+            // the key exists but only the service may read it.
+            Self.logger.debug("SMC key \(key, privacy: .public) needs root to probe")
+            return true
         } catch {
             Self.logger.error("Probe for SMC key \(key, privacy: .public) failed with non-notFound error: \(String(describing: error), privacy: .public)")
             return true

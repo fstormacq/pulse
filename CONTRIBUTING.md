@@ -22,9 +22,11 @@ Nobody pushes to `dev` or `main` directly.
 Why these merge methods:
 
 - **Squash into `dev`** turns each pull request into one commit whose message is the pull request's title. That commit is what the release reads to compute the version and write the notes (see [Versions](#versions)), so its title must follow the convention, and only the title matters.
-- **Merge commit into `main`** keeps `main` and `dev` on the same history. A rebase or squash would create new commits on `main` that `dev` never had, and the two branches would diverge after the first release.
+- **Merge commit into `main`** keeps `main` on `dev`'s code. Each release adds one merge commit to `main`, and nothing else: its second parent is the head of `dev`, which the release uses to find the files the preview built. A rebase or squash would instead copy `dev`'s changes into new commits that `dev` never had, and every later release would merge the same changes twice, at the risk of conflicts.
 
-After a release, `dev` already contains everything on `main`: there is nothing to sync back.
+After a release, `dev` already holds all of `main`'s code: there is nothing to sync back. GitHub still shows `dev` a few commits behind `main`: those are the release merge commits, which only `main` has, and they change no file. The release tags sit on those merge commits, so `git describe` on `dev` names an older tag. The release workflows read the tags from the merge with `main`, so the version they compute is right. Don't bring `main` back into `dev`: there is no code to bring, and a pull request into `dev` is squashed, so it would only add an empty commit.
+
+A large change can be split into **stacked pull requests**: an integration branch (`feat/…`) with its own pull request into `dev`, and smaller pull requests into that branch. The tests and the title check run on those too, so each step is checked, but only `dev` requires them: a stacked pull request can be merged red, and the one into `dev` cannot.
 
 ## Pull request titles
 
@@ -61,18 +63,19 @@ The version is never committed. `Sources/ProductIdentity/PulseVersion.swift` hol
 - **Tests** for any logic you add or change. Run both packages: `make test`.
 - **Screenshots** for any visible change to the app, in light and dark mode. `swift run --package-path App PulseSnapshots <dir>` renders every screen with sample data; add a case there if your screen is new. If the change shows in the README, run `make readme-images`: it regenerates the README's screenshots in both appearances.
 - **No regression in idle CPU.** For changes to the app's views or polling, run `swift run -c release --package-path App PulseBench 20`. Every "closed" phase must stay under 1 % CPU.
-- **Docs** that follow the change: [README.md](README.md) for what users see first, [docs/HELP.md](docs/HELP.md) for what a setting does (its numbers are checked by `HelpDocumentTests`).
+- **Docs** that follow the change: [README.md](README.md) for what users see first, [docs/HELP.md](docs/HELP.md) for what a setting does (its numbers are checked by `HelpDocumentTests`). The **Docs** check (`make check-docs`) runs every `pulse …` command the docs show against the CLI's own help, and follows every relative link and anchor. It cannot check what a sentence claims: say how you checked it in the pull request.
 - **The hardware you tested on**, for anything that writes to the SMC (see below).
+- **What you verified, and what you did not.** Each claim in the description and in the docs you changed comes with how it was checked: a command and its result, a file and line, a Mac. What could not be checked is listed as such. A sentence taken from another pull request or an issue is checked again, not copied.
 
-The [pull request template](.github/pull_request_template.md) lists these as checkboxes.
+The [pull request template](.github/pull_request_template.md) has a section for each.
 
 ## Testing on real hardware
 
 Unit tests never touch the SMC: they run on fakes (`SampleService` in the app, a fake SMC backend in the daemon tests). CI machines have no fans to drive. A change to fan control therefore needs a run on a real Mac:
 
-1. Build and install your version: `scripts/signing/make-identity.sh --dev` once (see [Signing](#signing)), then `make app`, open `dist/Pulse.app`, and **Install…** (or **Settings › Service › Restart** when its service already runs). For the CLI only: `swift build -c release && sudo .build/release/pulse daemon install`.
+1. Build and install your version: `scripts/signing/make-identity.sh --dev` once (see [Signing](#signing)), then `make app`, open `dist/Pulse.app`, and **Install…** (or **Settings › Service › Restart** when its service already runs). For the CLI only: `swift build -c release && sudo .build/release/pulse service install`.
 2. `pulse doctor --test-fans` checks that every fan obeys and hands them back.
-3. `pulse fan stress <profile>` (or **Stress Test…** in the app) heats the Mac under a curve and shows how the fans respond.
+3. `pulse stress <profile>` (or **Stress Test…** in the app) heats the Mac under a curve and shows how the fans respond.
 4. `scripts/hardware-campaign.sh` runs the full campaign (install, profiles, sleep, `kill -9`, safety guard, reboot…) and writes a report in `docs/campaign/`.
 5. `scripts/handback-check.sh` checks that the fans go back to macOS when the app quits or is killed, when the service is killed, and when it is uninstalled, and measures how long each takes.
 
@@ -132,9 +135,9 @@ Releases can't be built until this is done: the release preview fails with a mes
 
 - Swift 6 with strict concurrency, `swift-tools-version: 6.0`. Follow the style of the file you edit.
 - Explain **why** in comments, not what. Keep comments up to date when you change the code next to them.
-- Pulse started from [smctl](https://github.com/leaperone/smctl) but no longer merges it: change smctl's files when that gives the simplest code. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#relationship-with-smctl) explains how smctl changes are picked up.
+- Pulse started from [smctl](https://github.com/leaperone/smctl) but no longer merges it: change the inherited files when that gives the simplest code. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#relationship-with-smctl) explains how smctl changes are picked up.
 - Product names and paths (CLI name, daemon label, config path, URLs) live only in `Sources/ProductIdentity/ProductIdentity.swift`.
-- User-facing text is in English, short and concrete. The design notes in `docs/ROADMAP.md` and `docs/PLAN.md` are in French; the smctl research notes in `docs/` are in Chinese.
+- User-facing text is in English, short and concrete. The design notes in `docs/ROADMAP.md`, `docs/PLAN.md` and `docs/archive/` are in French; smctl's original notes in `docs/smctl/` are in Chinese.
 
 ## Reporting bugs
 

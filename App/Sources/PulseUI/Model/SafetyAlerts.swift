@@ -1,5 +1,5 @@
 import Foundation
-import SMCtlProtocol
+import PulseProtocol
 @preconcurrency import UserNotifications
 
 /// A change of the daemon's safety guard worth telling the user about.

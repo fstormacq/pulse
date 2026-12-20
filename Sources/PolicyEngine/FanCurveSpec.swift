@@ -179,7 +179,7 @@ public struct FanCurveSpec: Codable, Equatable, Sendable {
     public static let maximumNameLength = 32
     public static let maximumLabelLength = 64
 
-    /// Identifier used by `fan profile <name>`: lowercase letters, digits, `-`, `_`.
+    /// Identifier used by `profile <name>`: lowercase letters, digits, `-`, `_`.
     public var name: String
     /// Optional display name for the app (any text).
     public var label: String?

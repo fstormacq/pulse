@@ -1,7 +1,7 @@
 import Foundation
 import Observation
-import SMCtlClient
-import SMCtlProtocol
+import PulseClient
+import PulseProtocol
 
 /// The last stress test of each curve this session, so a run after a tweak
 /// can be compared with the one before.
@@ -17,7 +17,7 @@ final class StressHistory {
 extension StressTestModel: Identifiable {}
 
 /// A stress test of one curve from the app: the same engine as
-/// `pulse fan stress`, run off the main thread, its events forwarded here.
+/// `pulse stress`, run off the main thread, its events forwarded here.
 @MainActor
 @Observable
 public final class StressTestModel {

@@ -2,7 +2,7 @@
 # Fan handback check (step H). Run in Terminal, as yourself (not with sudo),
 # with the Pulse.app under test open, the service installed from that same
 # build (Settings › Service › Install…, or for a classic install
-# sudo <app>/Contents/Helpers/pulse daemon install), and
+# sudo <app>/Contents/Helpers/pulse service install), and
 # "Keep curves running when Pulse is closed" off:
 #
 #   scripts/handback-check.sh             every scenario, in order
@@ -31,7 +31,7 @@ RESULTS_DIR="$ROOT/docs/campaign"
 RESULTS="${RESULTS:-$RESULTS_DIR/handback-$MODEL-$(date +%Y-%m-%d).md}"
 CONFIG=/etc/pulse/config.toml
 # Pulse.app's service (SMAppService) runs the launcher's checked copy; a classic
-# install (pulse daemon install) its own copy.
+# install (pulse service install) its own copy.
 APP_SERVICE_LABEL=com.stormacq.pulse.service
 if launchctl print "system/$APP_SERVICE_LABEL" >/dev/null 2>&1; then
     APP_SERVICE=yes
@@ -115,24 +115,24 @@ record() {
 ORIGINAL_PROFILE=""
 
 setup_curve() {
-    "$PULSE" fan curve set "$CURVE" --label "Handback check" --points 20:60%,105:max >/dev/null || return 1
+    "$PULSE" curve set "$CURVE" --label "Handback check" --points 20:60%,105:max >/dev/null || return 1
 }
 
 # The test curve drives the fans: true once they run under it.
 start_curve() {
     app_running || open_app || return 1
-    "$PULSE" fan profile "$CURVE" >/dev/null 2>&1
+    "$PULSE" profile "$CURVE" >/dev/null 2>&1
     poll 20 curve_running
 }
 
 restore() {
     app_running || open "$APP"
     if [[ -n "$ORIGINAL_PROFILE" && "$ORIGINAL_PROFILE" != None && "$ORIGINAL_PROFILE" != "$CURVE" ]]; then
-        "$PULSE" fan profile "$ORIGINAL_PROFILE" >/dev/null 2>&1
+        "$PULSE" profile "$ORIGINAL_PROFILE" >/dev/null 2>&1
     else
-        "$PULSE" fan profile auto >/dev/null 2>&1
+        "$PULSE" profile auto >/dev/null 2>&1
     fi
-    "$PULSE" fan curve delete "$CURVE" >/dev/null 2>&1
+    "$PULSE" curve delete "$CURVE" >/dev/null 2>&1
     echo
     bold "Restored profile ${ORIGINAL_PROFILE:-auto}. Results: $RESULTS"
 }
@@ -145,7 +145,7 @@ TITLES=(
     "kill -9 of Pulse"
     "kill -9 of the service, Pulse open"
     "kill -9 of the service, Pulse closed"
-    "pulse daemon uninstall, then install"
+    "pulse service uninstall, then install"
 )
 
 # Quitting (or killing) the app: the fans go back to macOS, the profile is
@@ -193,7 +193,7 @@ daemon_killed() {
         poll "$HANDBACK_TIMEOUT" fans_auto
         # Without the app the fans are already macOS's: drive them from the
         # CLI so a stuck fan would show.
-        "$PULSE" fan profile "$CURVE" >/dev/null 2>&1
+        "$PULSE" profile "$CURVE" >/dev/null 2>&1
         poll 20 curve_running || { record "$id" "$title" fail "could not drive the fans without the app ($(fan_modes))"; open_app; return; }
     fi
     local before; before="$(daemon_pid)"
@@ -261,23 +261,23 @@ t_uninstall() {
         uninstall_app_service "$id" "Uninstall from Settings, then install again"
         return
     fi
-    info "sudo pulse daemon uninstall (password needed)…"
+    info "sudo pulse service uninstall (password needed)…"
     local start; start="$(now)"
-    sudo "$PULSE" daemon uninstall >/dev/null || { record "$id" "$title" skip "sudo refused"; return; }
+    sudo "$PULSE" service uninstall >/dev/null || { record "$id" "$title" skip "sudo refused"; return; }
     local back=no
     poll "$HANDBACK_TIMEOUT" fans_auto && back=yes
     local handback; handback="$(elapsed "$start")"
     local stopped=yes; [[ -n "$(daemon_pid)" ]] && stopped=no
     sleep 5
     local still=yes; fans_auto || still=no
-    info "sudo pulse daemon install…"
+    info "sudo pulse service install…"
     local install_error
-    install_error="$(sudo "$PULSE" daemon install 2>&1 >/dev/null)"
+    install_error="$(sudo "$PULSE" service install 2>&1 >/dev/null)"
     local reinstalled=no
     poll 20 daemon_running && reinstalled=yes
     if [[ $reinstalled == no ]]; then
         # Never leave the Mac without its service: one more try.
-        sudo "$PULSE" daemon install >/dev/null 2>&1 && poll 20 daemon_running && reinstalled=yes
+        sudo "$PULSE" service install >/dev/null 2>&1 && poll 20 daemon_running && reinstalled=yes
     fi
     sleep 2
     local version_after; version_after="$(daemon_version)"
@@ -313,7 +313,7 @@ if ! same_version; then
         echo "Then click Settings › Service › Restart (it runs the app's own pulsed) and run the script again." >&2
     else
         echo "Then install the service from that build and run the script again:" >&2
-        echo "  sudo \"$PULSE\" daemon install" >&2
+        echo "  sudo \"$PULSE\" service install" >&2
     fi
     exit 1
 fi

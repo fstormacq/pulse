@@ -102,7 +102,7 @@ struct CurveSettingsForm: View {
         var text = "Forcing the fan to stop may harm your Mac, especially a Mac mini, whose fan macOS never stops. "
             + "Pulse restarts it above \(Int(FanCurveHandoff.stopChipLimitCelsius)) °C (CPU, GPU) or \(Int(FanCurveHandoff.stopOtherLimitCelsius)) °C (other sensors)."
         if !allowsStopping {
-            text += " Not enabled yet: add allow_below_minimum = true under [safety] in /etc/pulse/config.toml, then run pulse daemon restart. Until then, macOS runs the fan at 0 %."
+            text += " Not enabled yet: add allow_below_minimum = true under [safety] in /etc/pulse/config.toml, then run sudo pulse service restart. Until then, macOS runs the fan at 0 %."
         }
         return text
     }

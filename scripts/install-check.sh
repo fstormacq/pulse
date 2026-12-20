@@ -67,7 +67,7 @@ daemon_version() { status 'd["daemon"].get("version")'; }
 daemon_running() { [[ "$(status 'd["daemon"]["running"]')" == True ]]; }
 daemon_stopped() { ! daemon_running; }
 version_is() { [[ "$(daemon_version)" == "$1" ]]; }
-installed_by() { "$PULSE" daemon status 2>/dev/null | sed -n 's/^  installed by: //p'; }
+installed_by() { "$PULSE" service status 2>/dev/null | sed -n 's/^  installed by: //p'; }
 app_service_running() { daemon_running && [[ "$(installed_by)" == Pulse.app* ]]; }
 # The service runs from the app under test, not from a copy moved or deleted since.
 service_from_target() { app_service_running && [[ "$(installed_by)" == *"from $TARGET" ]]; }
@@ -223,11 +223,11 @@ t_cli() {
     app_service_running || { record "$id" "$title" skip "the app's service does not run"; return; }
     local by; by="$(installed_by)"
     local doctor; doctor="$("$PULSE" doctor 2>/dev/null | grep -i 'service' | head -2 | tr '\n' ' ')"
-    info "sudo pulse daemon install must refuse (password needed)…"
-    local refusal; refusal="$(sudo "$PULSE" daemon install 2>&1 >/dev/null)"
+    info "sudo pulse service install must refuse (password needed)…"
+    local refusal; refusal="$(sudo "$PULSE" service install 2>&1 >/dev/null)"
     local refused=no; [[ "$refusal" == *"already runs the fan control service"* ]] && refused=yes
     local classic=no; classic_gone && classic=yes
-    local notes="daemon status: installed by $by; doctor: ${doctor:-?}; daemon install refused: $refused; no classic install left: $classic"
+    local notes="service status: installed by $by; doctor: ${doctor:-?}; service install refused: $refused; no classic install left: $classic"
     [[ "$by" == Pulse.app* && $refused == yes && $classic == yes ]] && record "$id" "$title" ok "$notes" || record "$id" "$title" fail "$notes"
 }
 

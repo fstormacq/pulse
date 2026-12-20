@@ -3,7 +3,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "smctl",
+    name: "pulse",
     platforms: [
         .macOS(.v14)
     ],
@@ -11,16 +11,15 @@ let package = Package(
         .library(name: "ProductIdentity", targets: ["ProductIdentity"]),
         .library(name: "SMCCore", targets: ["SMCCore"]),
         .library(name: "PolicyEngine", targets: ["PolicyEngine"]),
-        .library(name: "SMCtlProtocol", targets: ["SMCtlProtocol"]),
-        .library(name: "SMCtlClient", targets: ["SMCtlClient"]),
-        .executable(name: "pulsed", targets: ["smctld"]),
-        .executable(name: "pulse", targets: ["smctl"]),
+        .library(name: "PulseProtocol", targets: ["PulseProtocol"]),
+        .library(name: "PulseClient", targets: ["PulseClient"]),
+        .executable(name: "pulsed", targets: ["pulsed"]),
+        .executable(name: "pulse", targets: ["pulse"]),
         .executable(name: "pulse-launcher", targets: ["pulse-launcher"])
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.5.0"),
-        .package(url: "https://github.com/LebJe/TOMLKit.git", from: "0.6.0"),
-        .package(url: "https://github.com/getsentry/sentry-cocoa.git", from: "9.17.1")
+        .package(url: "https://github.com/LebJe/TOMLKit.git", from: "0.6.0")
     ],
     targets: [
         .target(name: "ProductIdentity"),
@@ -41,33 +40,24 @@ let package = Package(
         ),
         .target(name: "PolicyEngine", dependencies: ["ProductIdentity"]),
         .target(
-            name: "SMCtlProtocol",
+            name: "PulseProtocol",
             dependencies: ["ProductIdentity", "PolicyEngine"]
         ),
         .target(
-            name: "SMCtlClient",
-            dependencies: ["ProductIdentity", "SMCtlProtocol", "PolicyEngine"],
+            name: "PulseClient",
+            dependencies: ["ProductIdentity", "PulseProtocol", "PolicyEngine"],
             linkerSettings: [
                 // The stress test's GPU load (PulseStress.swift).
                 .linkedFramework("Metal")
             ]
         ),
         .target(
-            name: "DisplayDDC",
-            linkerSettings: [
-                .linkedFramework("IOKit"),
-                .linkedFramework("CoreGraphics"),
-                .linkedFramework("CoreDisplay")
-            ]
-        ),
-        .target(
-            name: "SMCtlDaemonCore",
+            name: "PulseDaemonCore",
             dependencies: [
                 "ProductIdentity",
                 "SMCCore",
                 "PolicyEngine",
-                "SMCtlProtocol",
-                .product(name: "Sentry", package: "sentry-cocoa"),
+                "PulseProtocol",
                 .product(name: "TOMLKit", package: "TOMLKit")
             ],
             linkerSettings: [
@@ -75,21 +65,20 @@ let package = Package(
             ]
         ),
         .executableTarget(
-            name: "smctld",
+            name: "pulsed",
             dependencies: [
-                "SMCtlDaemonCore",
-                "SMCtlProtocol"
+                "PulseDaemonCore",
+                "PulseProtocol"
             ]
         ),
         .executableTarget(
-            name: "smctl",
+            name: "pulse",
             dependencies: [
                 "ProductIdentity",
                 "SMCCore",
                 "PolicyEngine",
-                "SMCtlProtocol",
-                "SMCtlClient",
-                "DisplayDDC",
+                "PulseProtocol",
+                "PulseClient",
                 .product(name: "ArgumentParser", package: "swift-argument-parser")
             ]
         ),
@@ -106,20 +95,20 @@ let package = Package(
             dependencies: ["PolicyEngine"]
         ),
         .testTarget(
-            name: "SMCtlProtocolTests",
-            dependencies: ["SMCtlProtocol"]
+            name: "PulseProtocolTests",
+            dependencies: ["PulseProtocol"]
         ),
         .testTarget(
-            name: "SMCtlClientTests",
-            dependencies: ["SMCtlClient", "SMCtlProtocol"]
+            name: "PulseClientTests",
+            dependencies: ["PulseClient", "PulseProtocol"]
         ),
         .testTarget(
-            name: "SMCtlDaemonCoreTests",
-            dependencies: ["ProductIdentity", "SMCtlDaemonCore"]
+            name: "PulseDaemonCoreTests",
+            dependencies: ["ProductIdentity", "PulseDaemonCore"]
         ),
         .testTarget(
-            name: "smctlTests",
-            dependencies: ["ProductIdentity", "smctl", "DisplayDDC"]
+            name: "pulseTests",
+            dependencies: ["ProductIdentity", "pulse"]
         )
     ]
 )

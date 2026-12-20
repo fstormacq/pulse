@@ -1,6 +1,6 @@
 import Foundation
-import SMCtlClient
-import SMCtlProtocol
+import PulseClient
+import PulseProtocol
 import Testing
 @testable import PulseUI
 

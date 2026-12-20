@@ -56,6 +56,7 @@ latched() { status 'd["safety"]["latched"] if d.get("safety") else False'; }
 
 # Wait up to $1 seconds for `$2` (a command) to succeed.
 wait_for() { local t=$1; shift; for _ in $(seq 1 "$t"); do "$@" && return 0; sleep 1; done; return 1; }
+sampling_is() { [[ "$(status 'd.get("samplingInterval")')" == "$1" ]]; }
 is_profile() { [[ "$(profile)" == "$1" ]]; }
 
 # Tests that drive fans are skipped on fanless Macs: `needs_fans 5 || return`.
@@ -102,7 +103,7 @@ FAKE_PID=""
 save_state() {
     ORIGINAL_PROFILE="$(profile)"
     ORIGINAL_INTERVAL="$(status 'd.get("samplingInterval")')"
-    ORIGINAL_BATTERY_INTERVAL="$("$PULSE" fan interval 2>/dev/null | sed -n -E 's/.*every ([0-9]+) s on battery.*/\1/p')"
+    ORIGINAL_BATTERY_INTERVAL="$("$PULSE" config --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("batteryInterval") or "off")' 2>/dev/null)"
 }
 
 restore() {
@@ -110,11 +111,11 @@ restore() {
     [[ -n "$FAKE_PID" ]] && kill "$FAKE_PID" 2>/dev/null
     rm -rf "${FAKE_DIR:-/nonexistent}" "${LOAD_DIR:-/nonexistent}"
     if [[ -n "$ORIGINAL_PROFILE" && "$ORIGINAL_PROFILE" != None ]]; then
-        "$PULSE" fan profile "$ORIGINAL_PROFILE" >/dev/null 2>&1
+        "$PULSE" profile "$ORIGINAL_PROFILE" >/dev/null 2>&1
     fi
     if [[ -n "$ORIGINAL_INTERVAL" && "$ORIGINAL_INTERVAL" != None ]]; then
-        "$PULSE" fan interval "$ORIGINAL_INTERVAL" >/dev/null 2>&1
-        "$PULSE" fan interval "${ORIGINAL_BATTERY_INTERVAL:-same}" --on-battery >/dev/null 2>&1
+        "$PULSE" config interval "$ORIGINAL_INTERVAL" >/dev/null 2>&1
+        "$PULSE" config battery-interval "${ORIGINAL_BATTERY_INTERVAL:-off}" >/dev/null 2>&1
     fi
     app_running || open "$APP" --args -menuBarHeartbeat off
     echo
@@ -160,7 +161,7 @@ t_doctor() {
 
 t_profile_cli() {
     needs_fans 2 || return
-    "$PULSE" fan profile "$CURVE" >/dev/null 2>&1
+    "$PULSE" profile "$CURVE" >/dev/null 2>&1
     if wait_for 10 is_profile "$CURVE"; then
         sleep 4
         record 2 "${TITLES[1]}" pass "$CURVE actif ; ventilateurs : $(fan_modes) à $(fan_rpms) RPM ; CPU max $(cpu_max) °C"
@@ -171,7 +172,7 @@ t_profile_cli() {
 
 t_profile_app() {
     needs_fans 3 || return
-    "$PULSE" fan profile "$CURVE" >/dev/null 2>&1
+    "$PULSE" profile "$CURVE" >/dev/null 2>&1
     if ask "Dans le popover de Pulse, clique sur le profil Silent."; then
         if wait_for 30 is_profile silent; then local app=ok; else local app="profil lu : $(profile)"; fi
     else
@@ -179,33 +180,33 @@ t_profile_app() {
     fi
     local ssh_note
     if ssh -o BatchMode=yes -o ConnectTimeout=3 localhost true 2>/dev/null; then
-        ssh localhost "$PULSE fan profile performance" >/dev/null 2>&1
+        ssh localhost "$PULSE profile performance" >/dev/null 2>&1
         if wait_for 10 is_profile performance; then ssh_note="SSH ok"; else ssh_note="SSH : profil $(profile)"; fi
     else
         ssh_note="SSH non testé (Session à distance désactivée ou clé absente)"
     fi
     [[ "$app" == ok ]] && record 3 "${TITLES[2]}" pass "app ok ; $ssh_note" \
                        || record 3 "${TITLES[2]}" "$( [[ $app == sauté ]] && echo skip || echo fail )" "app : $app ; $ssh_note"
-    "$PULSE" fan profile "$CURVE" >/dev/null 2>&1
+    "$PULSE" profile "$CURVE" >/dev/null 2>&1
 }
 
 t_interval() {
-    "$PULSE" fan interval 3 >/dev/null 2>&1
+    "$PULSE" config interval 3 >/dev/null 2>&1
     local read_back; read_back="$(status 'd.get("samplingInterval")')"
     local notes="3 s relu : $read_back"
     local result=pass
     [[ "$read_back" == 3 ]] || result=fail
     if $HAS_BATTERY; then
-        "$PULSE" fan interval 1 >/dev/null 2>&1
-        "$PULSE" fan interval 5 --on-battery >/dev/null 2>&1
+        "$PULSE" config interval 1 >/dev/null 2>&1
+        "$PULSE" config battery-interval 5 >/dev/null 2>&1
         if ask "Débranche le chargeur."; then
-            if wait_for 15 sh -c "'$PULSE' fan interval | grep -q 'on battery now'"; then
+            if wait_for 15 sampling_is 5; then
                 notes+=" ; bascule batterie ok (5 s, pulse status : every $(status 'd.get("samplingInterval")') s)"
             else
-                notes+=" ; bascule batterie non vue : $("$PULSE" fan interval)"; result=fail
+                notes+=" ; bascule batterie non vue : $(status 'd.get("samplingInterval")')"; result=fail
             fi
             ask "Rebranche le chargeur." || true
-            if wait_for 15 sh -c "'$PULSE' fan interval | grep -q 'on the adapter now'"; then
+            if wait_for 15 sampling_is 1; then
                 notes+=" ; retour secteur ok"
             else
                 notes+=" ; retour secteur non vu"; result=fail
@@ -222,7 +223,7 @@ t_app_quit() {
     # macOS and pauses the profile, reopening resumes it. (With "Keep curves
     # running when Pulse is closed" on, the curve stays active instead.)
     needs_fans 5 || return
-    "$PULSE" fan profile "$CURVE" >/dev/null 2>&1
+    "$PULSE" profile "$CURVE" >/dev/null 2>&1
     osascript -e 'quit app "Pulse"' >/dev/null 2>&1
     wait_for 10 sh -c '! pgrep -x Pulse >/dev/null'
     sleep 10
@@ -241,7 +242,7 @@ t_app_quit() {
 
 t_kill9() {
     needs_fans 6 || return
-    "$PULSE" fan profile "$CURVE" >/dev/null 2>&1
+    "$PULSE" profile "$CURVE" >/dev/null 2>&1
     local before; before="$(daemon_pid)"
     info "sudo kill -9 $before (mot de passe demandé)…"
     sudo kill -9 "$before" || { record 6 "${TITLES[5]}" skip "sudo refusé"; return; }
@@ -261,7 +262,7 @@ t_kill9() {
 
 t_sleep_wake() {
     needs_fans 7 || return
-    "$PULSE" fan profile "$CURVE" >/dev/null 2>&1
+    "$PULSE" profile "$CURVE" >/dev/null 2>&1
     local before; before="$(daemon_pid)"
     local since; since="$(date '+%Y-%m-%d %H:%M:%S')"
     if ! ask "Mets le Mac en veille (menu Pomme › Suspendre activité), attends au moins 30 s, puis réveille-le."; then
@@ -281,7 +282,7 @@ t_sleep_wake() {
 
 t_load() {
     needs_fans 8 || return
-    "$PULSE" fan profile "$CURVE" >/dev/null 2>&1
+    "$PULSE" profile "$CURVE" >/dev/null 2>&1
     info "Compiling the heat load (CPU + GPU)…"
     LOAD_DIR="$(mktemp -d)"
     swiftc -O "$ROOT/scripts/campaign/pulse-stress.swift" -o "$LOAD_DIR/pulse-stress" 2>/dev/null \
@@ -345,7 +346,7 @@ t_safety() {
     yesno "Et la notification de retour à la normale ?" && released=yes || released=no
     [[ $engaged == yes && $released == yes ]] && record 10 "${TITLES[9]}" pass "déclenchement et retour notifiés ; profil après : $(profile)" \
                                               || record 10 "${TITLES[9]}" fail "déclenchement : $engaged, retour : $released"
-    "$PULSE" fan profile "$CURVE" >/dev/null 2>&1
+    "$PULSE" profile "$CURVE" >/dev/null 2>&1
 }
 
 t_install() {
@@ -353,29 +354,29 @@ t_install() {
     # button does) keeps the profile; uninstall hands the fans back to macOS
     # for good and saves "auto", so a later install starts on Auto.
     local keep="$CURVE"; $HAS_FANS || keep=auto
-    $HAS_FANS && "$PULSE" fan profile "$CURVE" >/dev/null 2>&1
+    $HAS_FANS && "$PULSE" profile "$CURVE" >/dev/null 2>&1
     sleep 3
-    info "1/2 Réinstallation par-dessus le service (sudo pulse daemon install)…"
+    info "1/2 Réinstallation par-dessus le service (sudo pulse service install)…"
     local install_error
-    install_error="$(sudo "$PULSE" daemon install 2>&1 >/dev/null)" || { record 11 "${TITLES[10]}" fail "réinstallation : ${install_error:-sudo refusé}"; return; }
+    install_error="$(sudo "$PULSE" service install 2>&1 >/dev/null)" || { record 11 "${TITLES[10]}" fail "réinstallation : ${install_error:-sudo refusé}"; return; }
     local over=no; wait_for 15 daemon_running && over=yes
     sleep 2
     local p_over; p_over="$(profile)"
 
     info "2/2 Désinstallation puis installation…"
-    sudo "$PULSE" daemon uninstall >/dev/null || { record 11 "${TITLES[10]}" skip "sudo refusé"; return; }
+    sudo "$PULSE" service uninstall >/dev/null || { record 11 "${TITLES[10]}" skip "sudo refusé"; return; }
     sleep 2
     local modes; modes="$(fan_modes)"
     local stopped=yes; [[ -n "$(daemon_pid)" ]] && stopped=no
-    install_error="$(sudo "$PULSE" daemon install 2>&1 >/dev/null)"
+    install_error="$(sudo "$PULSE" service install 2>&1 >/dev/null)"
     local back=no; wait_for 15 daemon_running && back=yes
     if [[ $back == no ]]; then
         # Never leave the Mac without its service: retry with the app's own CLI.
-        sudo "$APP/Contents/Helpers/pulse" daemon install >/dev/null 2>&1 && wait_for 15 daemon_running && install_error+=" (réinstallé via l'app)"
+        sudo "$APP/Contents/Helpers/pulse" service install >/dev/null 2>&1 && wait_for 15 daemon_running && install_error+=" (réinstallé via l'app)"
     fi
     sleep 2
     local p_after; p_after="$(profile)"
-    $HAS_FANS && "$PULSE" fan profile "$CURVE" >/dev/null 2>&1
+    $HAS_FANS && "$PULSE" profile "$CURVE" >/dev/null 2>&1
 
     local notes="réinstallation : relancé $over, profil $p_over conservé ; désinstallation : arrêté $stopped, ventilateurs $modes ; installation : relancé $back, profil $p_after"
     if [[ $over == yes && $p_over == "$keep" && $stopped == yes && $modes != *manual* && $back == yes && $p_after == auto ]]; then
@@ -394,8 +395,8 @@ t_idle_off() {
     local backup; backup="$(mktemp)"
     sudo cp /etc/pulse/config.toml "$backup"
     sudo sed -i '' -E 's/^allow_below_minimum = .*/allow_below_minimum = true/' /etc/pulse/config.toml
-    sudo "$PULSE" daemon restart >/dev/null
-    "$PULSE" fan curve set campaign-off --from silent --at-zero off --activate >/dev/null
+    sudo "$PULSE" service restart >/dev/null
+    "$PULSE" curve set campaign-off --from silent --at-zero off --activate >/dev/null
     local stopped_minutes=0 peak=0 tripped=no
     for minute in $(seq 1 "$IDLE_OFF_MINUTES"); do
         sleep 60
@@ -405,10 +406,10 @@ t_idle_off() {
         python3 -c "import sys; sys.exit(0 if float('$t') > float('$peak') else 1)" && peak="$t"
         [[ "$(latched)" == True ]] && tripped=yes
     done
-    "$PULSE" fan profile "$CURVE" >/dev/null 2>&1
-    "$PULSE" fan curve delete campaign-off >/dev/null 2>&1
+    "$PULSE" profile "$CURVE" >/dev/null 2>&1
+    "$PULSE" curve delete campaign-off >/dev/null 2>&1
     sudo cp "$backup" /etc/pulse/config.toml && rm -f "$backup"
-    sudo "$PULSE" daemon restart >/dev/null
+    sudo "$PULSE" service restart >/dev/null
     local notes="arrêtés $stopped_minutes/$IDLE_OFF_MINUTES min, pic CPU $peak °C, garde-fou : $tripped"
     [[ $tripped == no ]] && record 12 "${TITLES[11]}" pass "$notes" || record 12 "${TITLES[11]}" fail "$notes"
 }

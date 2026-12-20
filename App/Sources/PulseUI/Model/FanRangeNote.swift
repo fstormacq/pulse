@@ -1,5 +1,5 @@
 import Foundation
-import SMCtlProtocol
+import PulseProtocol
 
 /// Curves are in percent and each fan maps them onto its own range, so the RPM
 /// axis (drawn for the first fan) needs a note when the other fans differ, as on

@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 import PolicyEngine
-import SMCtlClient
-import SMCtlProtocol
+import PulseClient
+import PulseProtocol
 
 public enum DaemonState: Equatable, Sendable {
     case connecting
@@ -21,13 +21,15 @@ public struct HistorySample: Identifiable, Equatable, Sendable {
     public var cpuAverage: Double?
     public var cpuMaximum: Double?
     public var fanPercent: Double?
+    public var gpuAverage: Double?
     public var id: Date { date }
 
-    public init(date: Date, cpuAverage: Double?, cpuMaximum: Double?, fanPercent: Double?) {
+    public init(date: Date, cpuAverage: Double?, cpuMaximum: Double?, fanPercent: Double?, gpuAverage: Double? = nil) {
         self.date = date
         self.cpuAverage = cpuAverage
         self.cpuMaximum = cpuMaximum
         self.fanPercent = fanPercent
+        self.gpuAverage = gpuAverage
     }
 }
 
@@ -87,12 +89,13 @@ public final class PulseStore {
     @ObservationIgnored private var isPopoverOpen = false
     @ObservationIgnored private var lastCurvesRefresh: Date?
     @ObservationIgnored private var lastConflictsRefresh: Date?
-    /// Hot-spot sensors jump several degrees per second; the menu bar shows an
-    /// ~8 s average, which reads calmer and redraws the status item less often.
-    @ObservationIgnored private var menuBarAverage = TemperatureSmoother(timeConstantSeconds: 8)
-    @ObservationIgnored private var menuBarMaximum = TemperatureSmoother(timeConstantSeconds: 8)
-    @ObservationIgnored private var menuBarGPUAverage = TemperatureSmoother(timeConstantSeconds: 8)
-    @ObservationIgnored private var menuBarGPUMaximum = TemperatureSmoother(timeConstantSeconds: 8)
+    /// Hot-spot sensors jump several degrees per second; the daemon smooths
+    /// each group once for every client (`TelemetryDTO.smoothedGroups`). These
+    /// do the same for the menu bar when it does not (older daemon, no daemon).
+    @ObservationIgnored private var menuBarAverage = TemperatureSmoother(timeConstantSeconds: TelemetryDTO.smoothingSeconds)
+    @ObservationIgnored private var menuBarMaximum = TemperatureSmoother(timeConstantSeconds: TelemetryDTO.smoothingSeconds)
+    @ObservationIgnored private var menuBarGPUAverage = TemperatureSmoother(timeConstantSeconds: TelemetryDTO.smoothingSeconds)
+    @ObservationIgnored private var menuBarGPUMaximum = TemperatureSmoother(timeConstantSeconds: TelemetryDTO.smoothingSeconds)
     /// "Keep curves running when Pulse is closed" (`SettingsKey.keepCurvesRunning`).
     @ObservationIgnored private let keepCurvesRunning: @Sendable () -> Bool
     @ObservationIgnored private var leaseRetryAt: Date?
@@ -175,11 +178,16 @@ public final class PulseStore {
         daemonState.isConnected ? telemetry?.currentSamplingInterval : nil
     }
 
-    /// Polls follow the daemon's interval: asking more often would only
-    /// return the same readings. Without one, 2 s (1 s with the popover open).
-    var pollInterval: Duration {
+    /// Polls follow the daemon's reads: just after the next one, so the app
+    /// shows the same sample as `pulse status` (asking more often would only
+    /// return the same readings). Without a daemon, 2 s (1 s with the popover open).
+    var pollInterval: Duration { pollInterval(now: Date()) }
+
+    func pollInterval(now: Date) -> Duration {
         if let pollOverride { return pollOverride }
-        if let currentSamplingInterval { return .seconds(currentSamplingInterval) }
+        if let telemetry, currentSamplingInterval != nil {
+            return .milliseconds(Int((telemetry.pollDelay(now: now, fallback: 2) * 1000).rounded()))
+        }
         return isPopoverOpen ? .seconds(1) : .seconds(2)
     }
 
@@ -214,7 +222,8 @@ public final class PulseStore {
                 telemetry = try? await Task.detached { try fallback.telemetry() }.value
             }
         }
-        assignIfChanged(\.memory, readMemory())
+        // The daemon's sample carries memory, read at the same moment as the rest.
+        assignIfChanged(\.memory, (daemonState.isConnected ? telemetry?.memory : nil) ?? readMemory())
         appendHistory(now: now)
         updateMenuBar(now: now)
         onRefresh?()
@@ -322,11 +331,13 @@ public final class PulseStore {
 
     private func updateMenuBar(now: Date) {
         var smoothedCPU = cpu
-        if let average = cpu?.averageCelsius { smoothedCPU?.averageCelsius = menuBarAverage.update(average, now: now) }
-        if let maximum = cpu?.maximumCelsius { smoothedCPU?.maximumCelsius = menuBarMaximum.update(maximum, now: now) }
         var smoothedGPU = gpu
-        if let average = gpu?.averageCelsius { smoothedGPU?.averageCelsius = menuBarGPUAverage.update(average, now: now) }
-        if let maximum = gpu?.maximumCelsius { smoothedGPU?.maximumCelsius = menuBarGPUMaximum.update(maximum, now: now) }
+        if !(daemonState.isConnected && telemetry?.smoothedGroups != nil) {
+            if let average = cpu?.averageCelsius { smoothedCPU?.averageCelsius = menuBarAverage.update(average, now: now) }
+            if let maximum = cpu?.maximumCelsius { smoothedCPU?.maximumCelsius = menuBarMaximum.update(maximum, now: now) }
+            if let average = gpu?.averageCelsius { smoothedGPU?.averageCelsius = menuBarGPUAverage.update(average, now: now) }
+            if let maximum = gpu?.maximumCelsius { smoothedGPU?.maximumCelsius = menuBarGPUMaximum.update(maximum, now: now) }
+        }
         let next = menuBar.updated(
             cpu: smoothedCPU,
             gpu: smoothedGPU,
@@ -343,7 +354,8 @@ public final class PulseStore {
 
     private func appendHistory(now: Date) {
         guard telemetry != nil else { return }
-        history.append(HistorySample(date: now, cpuAverage: cpu?.averageCelsius, cpuMaximum: cpu?.maximumCelsius, fanPercent: fans.first.flatMap(Self.percent)))
+        history.append(HistorySample(date: now, cpuAverage: cpu?.averageCelsius, cpuMaximum: cpu?.maximumCelsius, fanPercent: fans.first.flatMap(Self.percent),
+                                     gpuAverage: gpu?.averageCelsius))
         if history.count > Self.historyLength {
             history.removeFirst(history.count - Self.historyLength)
         }
@@ -422,7 +434,8 @@ public final class PulseStore {
     // MARK: Derived state
 
     public var groups: [TemperatureGroupSummary] {
-        TemperatureGroupSummary.summarize(telemetry?.temperatures ?? [])
+        TemperatureGroupSummary.summarize(telemetry?.temperatures ?? [],
+                                          smoothed: daemonState.isConnected ? telemetry?.smoothedGroups : nil)
     }
 
     /// Groups for the popover. Some Apple silicon Macs (M1 Pro) expose `TC*`
@@ -444,10 +457,7 @@ public final class PulseStore {
     }
 
     /// Whole-system power (PSTR) when available, else the SoC package (PDTR).
-    public var powerWatts: Double? {
-        let power = telemetry?.power ?? []
-        return (power.first { $0.key == "PSTR" } ?? power.first { $0.key == "PDTR" })?.value
-    }
+    public var powerWatts: Double? { telemetry?.powerWatts }
 
     public var fans: [FanStatusDTO] { telemetry?.fans ?? [] }
 
@@ -515,7 +525,7 @@ public final class PulseStore {
     }
 
     nonisolated static func describe(_ error: Error) -> String {
-        if let error = error as? SMCtlClientError {
+        if let error = error as? PulseClientError {
             return error.localizedDescription
         }
         return (error as? LocalizedError)?.errorDescription ?? String(describing: error)

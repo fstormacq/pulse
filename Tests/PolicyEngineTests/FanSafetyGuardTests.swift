@@ -159,6 +159,34 @@ final class FanSafetyGuardTests: XCTestCase {
         XCTAssertFalse(reconciler.shouldRestoreAuto(hasLocalManualPolicy: false, fanModes: [0: 0, 1: 3], ftstValue: 0))
     }
 
+    func testReleaseThresholdIsPerSensorClass() {
+        let guardrail = FanSafetyGuard()  // ceiling 100, Tp* 110
+        XCTAssertEqual(guardrail.releaseThreshold(for: sample(0, sensor: "TC0P")), 95)
+        XCTAssertEqual(guardrail.releaseThreshold(for: sample(0, sensor: "Tp3P")), 105)
+        XCTAssertTrue(guardrail.allAtOrBelowReleaseThreshold([sample(95, sensor: "TC0P"), sample(105, sensor: "Tp3P")]))
+        XCTAssertFalse(guardrail.allAtOrBelowReleaseThreshold([sample(95.5, sensor: "TC0P"), sample(90, sensor: "Tp3P")]))
+        XCTAssertFalse(guardrail.allAtOrBelowReleaseThreshold([]), "no credible reading is never cool")
+    }
+
+    func testLatchMessageNamesTheHotSpotAndItsOwnThreshold() {
+        var guardrail = FanSafetyGuard()
+        _ = guardrail.evaluate(samples: [sample(111, sensor: "Tp3P")], manualPolicyActive: true)
+        _ = guardrail.evaluate(samples: [sample(111, sensor: "Tp3P")], manualPolicyActive: true)
+
+        let reason = guardrail.evaluate(samples: [sample(107, sensor: "Tp3P"), sample(80, sensor: "TC0P")], manualPolicyActive: true).reason
+        XCTAssertEqual(reason, "safety latch active until Tp3P falls to 105.0C or below")
+    }
+
+    func testLatchMessageNamesTheBoardSensorAndItsOwnThreshold() {
+        var guardrail = FanSafetyGuard()
+        _ = guardrail.evaluate(samples: [sample(101, sensor: "TC0P")], manualPolicyActive: true)
+        _ = guardrail.evaluate(samples: [sample(101, sensor: "TC0P")], manualPolicyActive: true)
+
+        // Tp3P at 100 is under its own threshold (105): TC0P at 97 holds the latch.
+        let reason = guardrail.evaluate(samples: [sample(97, sensor: "TC0P"), sample(100, sensor: "Tp3P")], manualPolicyActive: true).reason
+        XCTAssertEqual(reason, "safety latch active until TC0P falls to 95.0C or below")
+    }
+
     private func sample(_ celsius: Double, sensor: String = "cpu") -> FanTemperatureSample {
         FanTemperatureSample(sensor: sensor, celsius: celsius)
     }

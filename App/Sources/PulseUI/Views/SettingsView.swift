@@ -1,6 +1,6 @@
 import AppKit
 import ProductIdentity
-import SMCtlProtocol
+import PulseProtocol
 import SwiftUI
 
 /// Settings panes, hosted by `SettingsWindowController` in a toolbar-style tab
@@ -282,7 +282,7 @@ struct ServiceSettings: View {
         case .running(_, .app):
             "A small service inside Pulse sets the fan speeds. macOS runs it, approved in System Settings › Login Items."
         case .running(_, .classic):
-            "Installed by an administrator script (Pulse 1.2 and earlier, or \(ProductIdentity.cliName) daemon install). Move it into Pulse: one approval, and updates won't ask again."
+            "Installed by an administrator script (Pulse 1.2 and earlier, or \(ProductIdentity.cliName) service install). Move it into Pulse: one approval, and updates won't ask again."
         case .notInstalled:
             "A small service inside Pulse sets the fan speeds. Installing it takes one approval in System Settings."
         case .awaitingApproval:
@@ -339,8 +339,8 @@ struct ServiceSettings: View {
                     }
                 }
                 Text(cliLink == nil && !isRunningAppService
-                     ? "Available once the service runs. Then check temperatures and switch profiles from Terminal or over SSH: \(ProductIdentity.cliName) status, \(ProductIdentity.cliName) fan profile balanced."
-                     : "Check temperatures and switch profiles from Terminal or over SSH: \(ProductIdentity.cliName) status, \(ProductIdentity.cliName) fan profile balanced.")
+                     ? "Available once the service runs. Then check temperatures and switch profiles from Terminal or over SSH: \(ProductIdentity.cliName) status, \(ProductIdentity.cliName) profile balanced."
+                     : "Check temperatures and switch profiles from Terminal or over SSH: \(ProductIdentity.cliName) status, \(ProductIdentity.cliName) profile balanced.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

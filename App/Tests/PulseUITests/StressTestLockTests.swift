@@ -1,5 +1,5 @@
 import Foundation
-import SMCtlClient
+import PulseClient
 import Testing
 @testable import PulseUI
 

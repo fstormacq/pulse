@@ -5,9 +5,12 @@ name: Pull request into dev
 # receives dev. These are the only tests of a change; nothing runs them again
 # after the merge. The title has its own workflow (pr-title.yml): it runs again
 # when the title is edited, without running the tests again.
+# Pull requests into other branches (a feature stacked on another) run the same
+# tests, so a stack is checked at every step; only dev requires them. Pull
+# requests into main have their own workflow (pr-main.yml).
 on:
   pull_request:
-    branches: [dev]
+    branches-ignore: [main]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
@@ -72,3 +75,15 @@ jobs:
         # Mock-based by design: CI VMs have no AppleSMC service, and the app's
         # tests run on SampleService fakes (no SMC, no daemon, no privileges).
         run: make test
+
+  docs:
+    name: Docs
+    # Every pull request, documentation only included: that is when the docs
+    # change. Each `pulse …` shown in the docs must exist in the CLI built
+    # here, and each relative link must lead somewhere (scripts/check-docs.py).
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the docs against the CLI
+        run: make check-docs

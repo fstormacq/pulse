@@ -1,6 +1,6 @@
 import Foundation
 import PolicyEngine
-import SMCtlProtocol
+import PulseProtocol
 
 /// What the curve being edited would do right now, computed like the daemon:
 /// the same sensor selection and aggregation, the same curve.
