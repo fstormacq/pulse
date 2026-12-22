@@ -329,7 +329,7 @@ extension PulseDaemon {
                     lastTripReason: lastSafetyTripReason,
                     allowsStoppingFans: config.safety.allow_below_minimum
                 ),
-                lastError: lastError,
+                lastError: lastError ?? batteryError,
                 samplingInterval: config.fan.interval,
                 batterySamplingInterval: config.fan.battery_interval,
                 onBattery: onBattery,

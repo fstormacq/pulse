@@ -99,8 +99,7 @@ extension PulseDaemon {
             try restoreFansAutoLocked(indices: indices, clearPolicy: true)
         } catch {
             // Retried at every tick until it succeeds (evaluateFanSubsystemLocked).
-            pendingFanRestores.formUnion(indices)
-            lastError = String(describing: error)
+            retryHandBackLocked(indices, after: error)
             logger.error("Handing the fans back failed: \(String(describing: error), privacy: .public)")
         }
         manualFanTargets.removeAll()
@@ -220,8 +219,7 @@ extension PulseDaemon {
             do {
                 try restoreFansAutoLocked(indices: [index])
             } catch {
-                pendingFanRestores.insert(index)
-                lastError = String(describing: error)
+                retryHandBackLocked([index], after: error)
             }
         }
     }

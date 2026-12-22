@@ -45,6 +45,7 @@ extension PulseDaemon {
                     $0.fan.restore_profile = nil
                     $0.fan.profile = "auto"
                 }
+                lastError = nil
             } else if let index {
                 manualFanTargets.removeValue(forKey: index)
                 if manualFanTargets.isEmpty, runtimeFanProfile == "manual" {
@@ -73,6 +74,7 @@ extension PulseDaemon {
                 forgetSafetyRestoreLocked()
                 temporaryProfile = temporary
                 try applyConfigLocked(change)
+                lastError = nil
             } else {
                 try rejectIfSafetyLatchedLocked()
                 guard capabilities.fans.contains(where: { $0.modeKey != nil }) else {
@@ -149,12 +151,18 @@ extension PulseDaemon {
             return
         }
 
-        for index in pendingFanRestores.sorted() {
-            do {
-                try restoreFansAutoLocked(indices: [index])
-            } catch {
-                lastError = String(describing: error)
+        if !pendingFanRestores.isEmpty {
+            for index in pendingFanRestores.sorted() {
+                do {
+                    try restoreFansAutoLocked(indices: [index])
+                } catch {
+                    // Keep an error that says more ("reselect the profile").
+                    if lastError == nil || lastError == pendingRestoreError { lastError = String(describing: error) }
+                    pendingRestoreError = String(describing: error)
+                }
             }
+            // Handed back at last: only that error is over.
+            if pendingFanRestores.isEmpty, lastError == pendingRestoreError { lastError = nil }
         }
         let samples = (providedSamples ?? temperatureSamplesLocked()).filter { $0.celsius.isFinite }
         let profile = currentFanProfileLocked()
@@ -196,6 +204,7 @@ extension PulseDaemon {
                 try evaluateFanProfileLocked(profile: profile, samples: samples)
             }
             consecutiveFanPolicyFailures = 0
+            lastError = nil
         } catch {
             lastError = String(describing: error)
             logger.error("Fan policy evaluation failed: \(String(describing: error), privacy: .public)")
@@ -245,8 +254,7 @@ extension PulseDaemon {
         do {
             try restoreFansAutoLocked(indices: indices, clearPolicy: true)
         } catch {
-            pendingFanRestores.formUnion(indices)
-            lastError = String(describing: error)
+            retryHandBackLocked(indices, after: error)
             logger.error("Fan safety restore failed: \(String(describing: error), privacy: .public)")
         }
         manualFanTargets.removeAll()
@@ -424,6 +432,27 @@ extension PulseDaemon {
             ftstGate.removeAll()
             runtimeFanProfile = nil
             try? controller.clearFtstIfSet()
+        }
+    }
+
+    /// Fans that refused to go back to macOS: retried at every tick, the error
+    /// shown until they do (`evaluateFanSubsystemLocked`).
+    func retryHandBackLocked(_ indices: [Int], after error: Error) {
+        pendingFanRestores.formUnion(indices)
+        pendingRestoreError = String(describing: error)
+        lastError = pendingRestoreError
+    }
+
+    /// After a reload: the file now says "auto" (or no longer parses, which
+    /// means defaults), so no policy drives the fans Pulse still holds.
+    func handFansBackIfUnusedLocked() {
+        guard currentFanProfileLocked() == "auto", hasLocalManualFanPolicyLocked() else { return }
+        let indices = capabilities.fans.map(\.index)
+        do {
+            try restoreFansAutoLocked(indices: indices, clearPolicy: true)
+        } catch {
+            retryHandBackLocked(indices, after: error)
+            logger.error("Handing the fans back after a reload failed: \(String(describing: error), privacy: .public)")
         }
     }
 
