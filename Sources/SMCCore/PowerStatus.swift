@@ -207,7 +207,8 @@ public final class PowerReader {
         process.arguments = ["-g", "therm"]
         let pipe = Pipe()
         process.standardOutput = pipe
-        process.standardError = Pipe()
+        // Unread: a pipe would block pmset once full.
+        process.standardError = FileHandle.nullDevice
         do {
             try process.run()
         } catch {
