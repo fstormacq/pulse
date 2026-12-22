@@ -252,11 +252,15 @@ public struct SetFanManualRequestDTO: Codable, Equatable, Sendable {
     public var index: Int
     public var rpm: Double
     public var force: Bool
+    /// A fan test: what it replaces comes back as for `SetFanProfileRequestDTO`.
+    /// Older daemons ignore it.
+    public var temporary: Bool?
 
-    public init(index: Int, rpm: Double, force: Bool = false) {
+    public init(index: Int, rpm: Double, force: Bool = false, temporary: Bool? = nil) {
         self.index = index
         self.rpm = rpm
         self.force = force
+        self.temporary = temporary
     }
 }
 
@@ -275,10 +279,15 @@ public struct SetFanProfileRequestDTO: Codable, Equatable, Sendable {
     /// ends (the app or CLI crashed) or the daemon restarts before the run
     /// restores it. Older daemons ignore it.
     public var temporary: Bool?
+    /// The test is over: the daemon puts back what it replaced, which a name
+    /// cannot always say (a paused profile, speeds held by hand). `name` is
+    /// activated when it has nothing on record, and by older daemons.
+    public var endsTemporary: Bool?
 
-    public init(name: String, temporary: Bool? = nil) {
+    public init(name: String, temporary: Bool? = nil, endsTemporary: Bool? = nil) {
         self.name = name
         self.temporary = temporary
+        self.endsTemporary = endsTemporary
     }
 }
 
