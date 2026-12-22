@@ -70,6 +70,48 @@ struct AutomationTests {
         #expect(engine.evaluate(playing, activeProfile: "balanced", now: at(46)) == "performance")
     }
 
+    @Test func theProfileTheDaemonPutsBackAfterATripIsNotAChoice() {
+        for stillPlaying in [true, false] {
+            var engine = tripped()
+            let now = SystemSnapshot(runningApps: stillPlaying ? ["com.example.game"] : [])
+            #expect(engine.evaluate(now, activeProfile: "auto", now: at(20)) == nil)
+            // Cool for a minute: the daemon restores Performance.
+            #expect(engine.evaluate(now, activeProfile: "performance", now: at(90)) == (stillPlaying ? nil : "balanced"))
+            #expect(!engine.suspendedForSafety)
+            #expect(engine.baseProfile == "balanced", "the user never chose Performance")
+        }
+    }
+
+    @Test func pickingTheInterruptedProfileAfterATripIsAChoice() {
+        var engine = tripped()
+        engine.nextProfileIsAChoice()
+        #expect(engine.evaluate(SystemSnapshot(), activeProfile: "performance", now: at(20)) == nil)
+        #expect(engine.baseProfile == "performance")
+        #expect(!engine.suspendedForSafety)
+    }
+
+    @Test func aTripDuringASwitchStillKnowsTheProfileBefore() {
+        var engine = AutomationEngine(rules: [game])
+        let playing = SystemSnapshot(runningApps: ["com.example.game"])
+        _ = engine.evaluate(playing, activeProfile: "balanced", now: at(0))
+        #expect(engine.evaluate(playing, activeProfile: "balanced", now: at(6)) == "performance")
+        engine.safetyTripped()  // before the daemon took the switch
+        #expect(engine.evaluate(playing, activeProfile: "auto", now: at(10)) == nil)
+        #expect(engine.evaluate(playing, activeProfile: "balanced", now: at(90)) == "performance", "the rule carries on")
+        #expect(engine.baseProfile == "balanced")
+    }
+
+    /// Balanced chosen, Performance applied by the rule, then the guard trips.
+    private func tripped() -> AutomationEngine {
+        var engine = AutomationEngine(rules: [game])
+        let playing = SystemSnapshot(runningApps: ["com.example.game"])
+        _ = engine.evaluate(playing, activeProfile: "balanced", now: at(0))
+        _ = engine.evaluate(playing, activeProfile: "balanced", now: at(6))
+        _ = engine.evaluate(playing, activeProfile: "performance", now: at(8))
+        engine.safetyTripped()
+        return engine
+    }
+
     @Test func disabledRulesAndPowerConditions() {
         var off = battery
         off.enabled = false

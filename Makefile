@@ -1,7 +1,8 @@
 # Pulse — build, package and release.
 #
-# CI runs the same targets (`make test` and `make check-docs` in pr-dev.yml, `make package` in
-# pr-main.yml), so a release can be reproduced locally. `make release` is the manual fallback.
+# CI runs the same targets (`make test` and `make check-docs` in pr-dev.yml) and, in pr-main.yml,
+# the scripts/package.sh behind `make package`, in two steps, so a release can be reproduced
+# locally. `make release` is the manual fallback.
 
 VERSION ?=
 TAP_DIR ?= $(CURDIR)/../homebrew-tap
