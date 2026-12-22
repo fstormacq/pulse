@@ -213,7 +213,7 @@ macOS pins the launcher's cdhash: if it changes, the service stops with `spawn f
 
 ## Configuration
 
-`/etc/pulse/config.toml` is read by the daemon at start and on `reloadConfig`, and written by it after each change, atomically (write to a temporary file, then rename). If the file fails to parse, the daemon keeps running on the last valid config and refuses to overwrite the file. The TOML mapping is in `Config.swift` (`DaemonConfig`, `FanConfig`, `FanCurveConfig`, `FanShapeConfig`). A round-trip test covers the serializer.
+`/etc/pulse/config.toml` is read by the daemon at start and on `reloadConfig`, and written by it after each change, atomically (write to a temporary file, then rename). If the file fails to parse, the daemon runs on the defaults and never overwrites the file: it refuses a new profile, curve, charge limit or interval until the file is fixed, while *Auto* and the safety guard still hand the fans back to macOS. The TOML mapping is in `Config.swift` (`DaemonConfig`, `FanConfig`, `FanCurveConfig`, `FanShapeConfig`). A round-trip test covers the serializer.
 
 ## Tests
 

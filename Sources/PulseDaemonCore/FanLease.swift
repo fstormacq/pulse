@@ -120,19 +120,12 @@ extension PulseDaemon {
 
     // MARK: Stress test profile
 
-    /// Called when a profile is saved. A temporary one (a stress test's profile
-    /// under test) remembers the profile it replaced, in memory and in the config
-    /// (`restore_profile`); a second temporary switch by the same run keeps the
-    /// first one. Any other choice is final and forgets it.
-    func noteTemporaryProfileLocked(owner: UUID?, replaced: String) {
-        if let owner {
-            let original = temporaryProfile?.previous ?? replaced
-            temporaryProfile = TemporaryProfile(owner: owner, previous: original)
-            config.fan.restore_profile = original
-        } else {
-            temporaryProfile = nil
-            config.fan.restore_profile = nil
-        }
+    /// What a profile switch replaces, when it is temporary (a stress test's
+    /// profile under test): remembered in memory and in the config
+    /// (`restore_profile`). A second temporary switch by the same run keeps the
+    /// first one. Any other choice is final: nil forgets it.
+    func temporaryProfileLocked(owner: UUID?) -> TemporaryProfile? {
+        owner.map { TemporaryProfile(owner: $0, previous: temporaryProfile?.previous ?? config.fan.profile) }
     }
 
     /// The connection that switched to a stress test's profile went away
@@ -173,24 +166,19 @@ extension PulseDaemon {
         fanCurveEngines.removeAll()
         lastCurveEvaluations.removeAll()
         runtimeFanProfile = paused ? "auto" : nil
-        config.fan.profile = profile
-        config.fan.restore_profile = nil
-        if configError == nil {
-            do {
-                try config.write(toPath: configPath)
-            } catch {
-                lastError = String(describing: error)
+        do {
+            try applyConfigLocked {
+                $0.fan.profile = profile
+                $0.fan.restore_profile = nil
             }
+        } catch {
+            lastError = String(describing: error)
         }
         if evaluate { evaluateFanSubsystemLocked() }
     }
 
     private func setFollowsAppLocked(_ follows: Bool) throws {
         guard config.fan.follow_app != follows else { return }
-        config.fan.follow_app = follows
-        // Rewriting a file that failed to parse would replace it with defaults:
-        // keep the choice in memory only until the user fixes it.
-        guard configError == nil else { return }
-        try config.write(toPath: configPath)
+        try applyConfigLocked { $0.fan.follow_app = follows }
     }
 }

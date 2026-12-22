@@ -43,9 +43,10 @@ extension PulseDaemon {
                 throw DaemonError.unsupported("Stop the foreground discharge before enabling force-discharge.")
             }
             let wasForcing = config.battery.force_discharge
-            config.battery.limit = limit
-            config.battery.force_discharge = effectiveForceDischarge
-            try config.write(toPath: configPath)
+            try saveConfigLocked {
+                $0.battery.limit = limit.trimmingCharacters(in: .whitespacesAndNewlines)
+                $0.battery.force_discharge = effectiveForceDischarge
+            }
             // Leaving force-discharge with the adapter cut would strand the Mac
             // on battery; hand the adapter back before the policy stops owning it.
             if wasForcing, !effectiveForceDischarge, readAdapterEnabledLocked() == false {

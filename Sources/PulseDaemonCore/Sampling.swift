@@ -27,6 +27,13 @@ extension PulseDaemon {
         min(max(seconds, samplingIntervalRange.lowerBound), samplingIntervalRange.upperBound)
     }
 
+    /// A number from the config file, clamped before the conversion: `Int` traps
+    /// on nan, infinities and values it cannot hold.
+    static func clampedSamplingInterval(_ seconds: Double) -> Int {
+        guard seconds.isFinite else { return defaultSamplingInterval }
+        return Int(min(max(seconds, Double(samplingIntervalRange.lowerBound)), Double(samplingIntervalRange.upperBound)).rounded())
+    }
+
     /// The interval the next tick uses: the configured one, or 1 s while the
     /// guard is latched or a sensor is near its ceiling.
     private func effectiveSamplingIntervalLocked() -> TimeInterval {
@@ -187,12 +194,11 @@ extension PulseDaemon {
         try queue.sync {
             if onBattery {
                 guard config.fan.battery_interval != seconds else { return }
-                config.fan.battery_interval = seconds
+                try saveConfigLocked { $0.fan.battery_interval = seconds }
             } else {
                 guard let seconds, config.fan.interval != seconds else { return }
-                config.fan.interval = seconds
+                try saveConfigLocked { $0.fan.interval = seconds }
             }
-            try config.write(toPath: configPath)
             logger.notice("Sampling interval \(onBattery ? "on battery" : "on adapter", privacy: .public) set to \(seconds.map { "\($0) s" } ?? "same as adapter", privacy: .public)")
         }
     }
