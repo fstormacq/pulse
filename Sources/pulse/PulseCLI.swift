@@ -142,9 +142,10 @@ func runProcess(_ executable: String, _ arguments: [String]) throws -> String {
     process.standardOutput = pipe
     process.standardError = pipe
     try process.run()
-    process.waitUntilExit()
-
+    // Read before waiting: a child that fills the pipe buffer blocks until
+    // someone reads it, and would never exit.
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
     let output = String(data: data, encoding: .utf8) ?? ""
     guard process.terminationStatus == 0 else {
         throw CLIError(output.isEmpty ? "\(executable) failed with status \(process.terminationStatus)" : output)
