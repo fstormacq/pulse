@@ -17,10 +17,13 @@ extension PulseDaemon {
         }
     }
 
-    func setFanManual(index: Int, rpm: Double, force: Bool) throws {
+    /// `temporaryFor`: a fan test's connection; what it replaces comes back when
+    /// the test or that connection ends.
+    func setFanManual(index: Int, rpm: Double, force: Bool, temporaryFor owner: UUID? = nil) throws {
         try queue.sync {
             try rejectIfSafetyLatchedLocked()
             let target = try normalizedFanRPM(index: index, rpm: rpm, force: force)
+            if owner != nil { temporaryProfile = temporaryProfileLocked(owner: owner) }
             let result = try setManualFanTargetLocked(index: index, rpm: target)
             manualFanTargets[index] = target
             fanCurveEngines.removeAll()
