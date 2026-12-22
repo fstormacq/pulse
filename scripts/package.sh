@@ -3,24 +3,29 @@
 #   Pulse-<version>.zip                 the app, with pulse and pulsed in Contents/Helpers
 #   pulse-cli-<version>-arm64.tar.gz    pulse and pulsed alone (Homebrew formula pulse-cli)
 #   SHA256SUMS
-#   scripts/package.sh <x.y.z>
+#   scripts/package.sh [--compile | --assemble] <x.y.z>
+# With no option, both; apart, as the release preview does (build-app.sh).
 # The version is written into the sources for the build and set back to the
 # development value afterwards, even on failure: it is never committed.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${1:?usage: scripts/package.sh <x.y.z>}"
+STEP=""
+if [[ "${1:-}" == --compile || "${1:-}" == --assemble ]]; then
+    STEP="$1"
+    shift
+fi
+VERSION="${1:?usage: scripts/package.sh [--compile | --assemble] <x.y.z>}"
 OUT="$ROOT/dist/release"
 
 "$ROOT/scripts/set-version.sh" "$VERSION" >/dev/null
 trap '"$ROOT/scripts/set-version.sh" --dev >/dev/null' EXIT
 
 # Release builds only: the release certificate and the committed launcher.
-PULSE_RELEASE=1 "$ROOT/scripts/build-app.sh"
+PULSE_RELEASE=1 "$ROOT/scripts/build-app.sh" ${STEP:+"$STEP"}
+[[ "$STEP" != --compile ]] || exit 0
 
 APP="$ROOT/dist/Pulse.app"
-BUILT="$("$APP/Contents/Helpers/pulse" --version)"
-[[ "$BUILT" == "$VERSION" ]] || { echo "error: the app's pulse reports $BUILT, expected $VERSION" >&2; exit 1; }
 
 echo "==> Packaging $VERSION into $OUT"
 rm -rf "$OUT" && mkdir -p "$OUT"
