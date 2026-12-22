@@ -17,10 +17,13 @@ extension PulseDaemon {
         }
     }
 
-    func setFanManual(index: Int, rpm: Double, force: Bool) throws {
+    /// `temporaryFor`: a fan test's connection; what it replaces comes back when
+    /// the test or that connection ends.
+    func setFanManual(index: Int, rpm: Double, force: Bool, temporaryFor owner: UUID? = nil) throws {
         try queue.sync {
             try rejectIfSafetyLatchedLocked()
             let target = try normalizedFanRPM(index: index, rpm: rpm, force: force)
+            if owner != nil { temporaryProfile = temporaryProfileLocked(owner: owner) }
             let result = try setManualFanTargetLocked(index: index, rpm: target)
             manualFanTargets[index] = target
             fanCurveEngines.removeAll()
@@ -35,12 +38,14 @@ extension PulseDaemon {
             if index == nil {
                 temporaryProfile = nil
                 forgetSafetyRestoreLocked()
-                config.fan.restore_profile = nil
-                config.fan.profile = "auto"
                 manualFanTargets.removeAll()
                 fanCurveEngines.removeAll()
                 runtimeFanProfile = nil
-                try config.write(toPath: configPath)
+                try applyConfigLocked {
+                    $0.fan.restore_profile = nil
+                    $0.fan.profile = "auto"
+                }
+                lastError = nil
             } else if let index {
                 manualFanTargets.removeValue(forKey: index)
                 if manualFanTargets.isEmpty, runtimeFanProfile == "manual" {
@@ -55,26 +60,34 @@ extension PulseDaemon {
     func setFanProfile(_ name: String, temporaryFor owner: UUID? = nil) throws {
         try queue.sync {
             let normalized = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let replaced = config.fan.profile
+            let temporary = temporaryProfileLocked(owner: owner)
+            let change: (inout DaemonConfig) -> Void = {
+                $0.fan.profile = normalized
+                $0.fan.restore_profile = temporary?.previous
+            }
             if normalized == "auto" {
+                // Always possible: macOS takes the fans back whatever the file's state.
                 try restoreFansAutoLocked(indices: capabilities.fans.map(\.index))
                 manualFanTargets.removeAll()
                 fanCurveEngines.removeAll()
                 runtimeFanProfile = nil
+                forgetSafetyRestoreLocked()
+                temporaryProfile = temporary
+                try applyConfigLocked(change)
+                lastError = nil
             } else {
                 try rejectIfSafetyLatchedLocked()
                 guard capabilities.fans.contains(where: { $0.modeKey != nil }) else {
                     throw DaemonError.unsupported("No writable fan mode keys were detected on this Mac/system.")
                 }
                 _ = try curveForProfileLocked(normalized, range: firstFanRangeLocked())
+                try saveConfigLocked(change)
                 manualFanTargets.removeAll()
                 fanCurveEngines.removeAll()
                 runtimeFanProfile = nil
+                forgetSafetyRestoreLocked()
+                temporaryProfile = temporary
             }
-            config.fan.profile = normalized
-            forgetSafetyRestoreLocked()
-            noteTemporaryProfileLocked(owner: owner, replaced: replaced)
-            try config.write(toPath: configPath)
             evaluateFanSubsystemLocked()
         }
     }
@@ -138,12 +151,18 @@ extension PulseDaemon {
             return
         }
 
-        for index in pendingFanRestores.sorted() {
-            do {
-                try restoreFansAutoLocked(indices: [index])
-            } catch {
-                lastError = String(describing: error)
+        if !pendingFanRestores.isEmpty {
+            for index in pendingFanRestores.sorted() {
+                do {
+                    try restoreFansAutoLocked(indices: [index])
+                } catch {
+                    // Keep an error that says more ("reselect the profile").
+                    if lastError == nil || lastError == pendingRestoreError { lastError = String(describing: error) }
+                    pendingRestoreError = String(describing: error)
+                }
             }
+            // Handed back at last: only that error is over.
+            if pendingFanRestores.isEmpty, lastError == pendingRestoreError { lastError = nil }
         }
         let samples = (providedSamples ?? temperatureSamplesLocked()).filter { $0.celsius.isFinite }
         let profile = currentFanProfileLocked()
@@ -185,6 +204,7 @@ extension PulseDaemon {
                 try evaluateFanProfileLocked(profile: profile, samples: samples)
             }
             consecutiveFanPolicyFailures = 0
+            lastError = nil
         } catch {
             lastError = String(describing: error)
             logger.error("Fan policy evaluation failed: \(String(describing: error), privacy: .public)")
@@ -234,20 +254,18 @@ extension PulseDaemon {
         do {
             try restoreFansAutoLocked(indices: indices, clearPolicy: true)
         } catch {
-            pendingFanRestores.formUnion(indices)
-            lastError = String(describing: error)
+            retryHandBackLocked(indices, after: error)
             logger.error("Fan safety restore failed: \(String(describing: error), privacy: .public)")
         }
         manualFanTargets.removeAll()
         fanCurveEngines.removeAll()
         runtimeFanProfile = nil
         guard config.fan.profile != "auto" else { return }
-        if config.fan.restore_profile == nil {
-            config.fan.restore_profile = config.fan.profile
-        }
-        config.fan.profile = "auto"
         do {
-            try config.write(toPath: configPath)
+            try applyConfigLocked {
+                $0.fan.restore_profile = $0.fan.restore_profile ?? $0.fan.profile
+                $0.fan.profile = "auto"
+            }
         } catch {
             lastError = String(describing: error)
             logger.error("Saving the safety hand-back failed: \(String(describing: error), privacy: .public)")
@@ -414,6 +432,27 @@ extension PulseDaemon {
             ftstGate.removeAll()
             runtimeFanProfile = nil
             try? controller.clearFtstIfSet()
+        }
+    }
+
+    /// Fans that refused to go back to macOS: retried at every tick, the error
+    /// shown until they do (`evaluateFanSubsystemLocked`).
+    func retryHandBackLocked(_ indices: [Int], after error: Error) {
+        pendingFanRestores.formUnion(indices)
+        pendingRestoreError = String(describing: error)
+        lastError = pendingRestoreError
+    }
+
+    /// After a reload: the file now says "auto" (or no longer parses, which
+    /// means defaults), so no policy drives the fans Pulse still holds.
+    func handFansBackIfUnusedLocked() {
+        guard currentFanProfileLocked() == "auto", hasLocalManualFanPolicyLocked() else { return }
+        let indices = capabilities.fans.map(\.index)
+        do {
+            try restoreFansAutoLocked(indices: indices, clearPolicy: true)
+        } catch {
+            retryHandBackLocked(indices, after: error)
+            logger.error("Handing the fans back after a reload failed: \(String(describing: error), privacy: .public)")
         }
     }
 

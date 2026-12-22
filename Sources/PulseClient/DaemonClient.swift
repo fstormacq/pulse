@@ -82,8 +82,9 @@ public final class DaemonClient {
         }
     }
 
-    public func setFanManual(index: Int, rpm: Double, force: Bool) throws {
-        let data = try PulseXPCCoding.encode(SetFanManualRequestDTO(index: index, rpm: rpm, force: force))
+    /// `temporary`: a fan test (see `SetFanManualRequestDTO`).
+    public func setFanManual(index: Int, rpm: Double, force: Bool, temporary: Bool = false) throws {
+        let data = try PulseXPCCoding.encode(SetFanManualRequestDTO(index: index, rpm: rpm, force: force, temporary: temporary ? true : nil))
         let _: EmptyResponseDTO = try call { proxy, reply in
             proxy.setFanManual(data, withReply: reply)
         }
@@ -99,6 +100,15 @@ public final class DaemonClient {
     /// `temporary`: a stress test's profile under test (see `SetFanProfileRequestDTO`).
     public func setFanProfile(_ name: String, temporary: Bool = false) throws {
         let data = try PulseXPCCoding.encode(SetFanProfileRequestDTO(name: name, temporary: temporary ? true : nil))
+        let _: EmptyResponseDTO = try call { proxy, reply in
+            proxy.setFanProfile(data, withReply: reply)
+        }
+    }
+
+    /// Ends a stress or fan test: what it replaced comes back (`name` if the
+    /// daemon has nothing on record).
+    public func endTemporaryProfile(restoring name: String) throws {
+        let data = try PulseXPCCoding.encode(SetFanProfileRequestDTO(name: name, endsTemporary: true))
         let _: EmptyResponseDTO = try call { proxy, reply in
             proxy.setFanProfile(data, withReply: reply)
         }
