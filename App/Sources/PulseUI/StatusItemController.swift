@@ -98,7 +98,9 @@ public final class StatusItemController: NSObject, NSPopoverDelegate {
 
     /// Shows the rest frame for the current state and (re)starts the heartbeat.
     private func render() {
-        show(beat: 0)
+        // Nobody sees it, and each new image costs AppKit ~16 ms (it redraws a
+        // copy for every menu bar). Waking renders the readings of that moment.
+        if !screensAsleep { show(beat: 0) }
         if shouldAnimate {
             if beatTimer == nil { scheduleBeat(after: 0.3) }
         } else {
