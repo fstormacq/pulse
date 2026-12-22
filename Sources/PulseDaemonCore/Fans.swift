@@ -35,12 +35,13 @@ extension PulseDaemon {
             if index == nil {
                 temporaryProfile = nil
                 forgetSafetyRestoreLocked()
-                config.fan.restore_profile = nil
-                config.fan.profile = "auto"
                 manualFanTargets.removeAll()
                 fanCurveEngines.removeAll()
                 runtimeFanProfile = nil
-                try config.write(toPath: configPath)
+                try applyConfigLocked {
+                    $0.fan.restore_profile = nil
+                    $0.fan.profile = "auto"
+                }
             } else if let index {
                 manualFanTargets.removeValue(forKey: index)
                 if manualFanTargets.isEmpty, runtimeFanProfile == "manual" {
@@ -55,26 +56,33 @@ extension PulseDaemon {
     func setFanProfile(_ name: String, temporaryFor owner: UUID? = nil) throws {
         try queue.sync {
             let normalized = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let replaced = config.fan.profile
+            let temporary = temporaryProfileLocked(owner: owner)
+            let change: (inout DaemonConfig) -> Void = {
+                $0.fan.profile = normalized
+                $0.fan.restore_profile = temporary?.previous
+            }
             if normalized == "auto" {
+                // Always possible: macOS takes the fans back whatever the file's state.
                 try restoreFansAutoLocked(indices: capabilities.fans.map(\.index))
                 manualFanTargets.removeAll()
                 fanCurveEngines.removeAll()
                 runtimeFanProfile = nil
+                forgetSafetyRestoreLocked()
+                temporaryProfile = temporary
+                try applyConfigLocked(change)
             } else {
                 try rejectIfSafetyLatchedLocked()
                 guard capabilities.fans.contains(where: { $0.modeKey != nil }) else {
                     throw DaemonError.unsupported("No writable fan mode keys were detected on this Mac/system.")
                 }
                 _ = try curveForProfileLocked(normalized, range: firstFanRangeLocked())
+                try saveConfigLocked(change)
                 manualFanTargets.removeAll()
                 fanCurveEngines.removeAll()
                 runtimeFanProfile = nil
+                forgetSafetyRestoreLocked()
+                temporaryProfile = temporary
             }
-            config.fan.profile = normalized
-            forgetSafetyRestoreLocked()
-            noteTemporaryProfileLocked(owner: owner, replaced: replaced)
-            try config.write(toPath: configPath)
             evaluateFanSubsystemLocked()
         }
     }
@@ -242,12 +250,11 @@ extension PulseDaemon {
         fanCurveEngines.removeAll()
         runtimeFanProfile = nil
         guard config.fan.profile != "auto" else { return }
-        if config.fan.restore_profile == nil {
-            config.fan.restore_profile = config.fan.profile
-        }
-        config.fan.profile = "auto"
         do {
-            try config.write(toPath: configPath)
+            try applyConfigLocked {
+                $0.fan.restore_profile = $0.fan.restore_profile ?? $0.fan.profile
+                $0.fan.profile = "auto"
+            }
         } catch {
             lastError = String(describing: error)
             logger.error("Saving the safety hand-back failed: \(String(describing: error), privacy: .public)")
