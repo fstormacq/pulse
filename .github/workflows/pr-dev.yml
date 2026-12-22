@@ -56,7 +56,7 @@ jobs:
     # macos-26 image has both. The core package builds there too.
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Swift version
         run: swift --version
@@ -83,7 +83,7 @@ jobs:
     # here, and each relative link must lead somewhere (scripts/check-docs.py).
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Check the docs against the CLI
         run: make check-docs
