@@ -160,6 +160,26 @@ func stressRunnerMarksProfilesUnderTestAsTemporary() throws {
 }
 
 @Test
+func stressRunnerEndsTheTestThroughRestoreAndReportsAFailure() throws {
+    struct Refused: Error {}
+    let mac = FakeMac()
+    let plan = StressPlan(loadSeconds: 1, coolSeconds: 0, settleSeconds: 0, sampleInterval: 0.25, holdSeconds: 0)
+    for fails in [false, true] {
+        var events: [String] = []
+        let runner = StressRunner(telemetry: { mac.telemetry() }, activate: { mac.activate($0) },
+                                  restore: { _ in if fails { throw Refused() } }, load: { _ in mac.load })
+        try runner.run(profiles: ["a"], plan: plan) { event in
+            switch event {
+            case .restored(let profile): events.append("restored \(profile)")
+            case .restoreFailed(let profile, _): events.append("failed \(profile)")
+            default: break
+            }
+        }
+        #expect(events == [fails ? "failed a" : "restored silent"])
+    }
+}
+
+@Test
 func stressRunnerStopsWhenCancelledAndStillRestores() throws {
     let mac = FakeMac()
     let runner = StressRunner(telemetry: { mac.telemetry() }, activate: { mac.activate($0) }, load: { _ in mac.load })
