@@ -144,4 +144,4 @@ If you move Pulse.app to another folder, Pulse moves its service along the next 
 $ pulse doctor
 ```
 
-It lists the Mac, its fans and sensors, and the service's state. `pulse doctor --test-fans` also checks that each fan obeys, then restores your profile.
+It lists the Mac, its fans and sensors, and the service's state. `pulse doctor --test-fans` also checks that each fan obeys, then puts back your profile or the speed you had set.

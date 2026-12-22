@@ -43,9 +43,10 @@ extension PulseDaemon {
                 throw DaemonError.unsupported("Stop the foreground discharge before enabling force-discharge.")
             }
             let wasForcing = config.battery.force_discharge
-            config.battery.limit = limit
-            config.battery.force_discharge = effectiveForceDischarge
-            try config.write(toPath: configPath)
+            try saveConfigLocked {
+                $0.battery.limit = limit.trimmingCharacters(in: .whitespacesAndNewlines)
+                $0.battery.force_discharge = effectiveForceDischarge
+            }
             // Leaving force-discharge with the adapter cut would strand the Mac
             // on battery; hand the adapter back before the policy stops owning it.
             if wasForcing, !effectiveForceDischarge, readAdapterEnabledLocked() == false {
@@ -111,7 +112,7 @@ extension PulseDaemon {
             do {
                 try restoreForegroundDischargeLocked()
             } catch {
-                lastError = String(describing: error)
+                batteryError = String(describing: error)
                 logger.error("Foreground discharge restore failed: \(String(describing: error), privacy: .public)")
             }
         }
@@ -132,13 +133,13 @@ extension PulseDaemon {
                 if readAdapterEnabledLocked() != false { try applyAdapterLocked(false) }
                 return
             } catch {
-                lastError = String(describing: error)
+                batteryError = String(describing: error)
             }
         }
         do {
             try restoreForegroundDischargeLocked()
         } catch {
-            lastError = String(describing: error)
+            batteryError = String(describing: error)
             logger.error("Foreground discharge restore failed: \(String(describing: error), privacy: .public)")
         }
     }
@@ -185,7 +186,7 @@ extension PulseDaemon {
                     }
                 }
             } catch {
-                lastError = String(describing: error)
+                batteryError = String(describing: error)
                 logger.error("Sleep event handling failed: \(String(describing: error), privacy: .public)")
             }
             return evaluation
@@ -207,7 +208,7 @@ extension PulseDaemon {
             // Desktop Macs have no battery: that is not an error, unless the
             // user configured a charge limit that cannot apply.
             lastEvaluation = Date()
-            lastError = currentChargeLimitLocked().isLimiting
+            batteryError = currentChargeLimitLocked().isLimiting
                 ? "Charge limit \(config.battery.limit) is set, but no readable battery charge/charging state was found on this Mac."
                 : nil
             return
@@ -218,7 +219,7 @@ extension PulseDaemon {
         // write every period.
         guard capabilities.chargingControl != nil else {
             lastEvaluation = Date()
-            lastError = currentChargeLimitLocked().isLimiting
+            batteryError = currentChargeLimitLocked().isLimiting
                 ? "Charge limit \(config.battery.limit) is set, but this Mac exposes no charging control keys; macOS manages charging."
                 : nil
             return
@@ -234,10 +235,10 @@ extension PulseDaemon {
         do {
             try applyActionsLocked(evaluation.actions)
             lastEvaluation = now
-            lastError = nil
+            batteryError = nil
         } catch {
             lastEvaluation = now
-            lastError = String(describing: error)
+            batteryError = String(describing: error)
             logger.error("Battery policy evaluation failed: \(String(describing: error), privacy: .public)")
         }
     }
