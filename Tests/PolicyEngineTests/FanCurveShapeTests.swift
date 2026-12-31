@@ -306,6 +306,37 @@ final class SensorSelectorTests: XCTestCase {
         XCTAssertEqual(try FanCurveEngine.aggregate(samples: samples, weights: ["*": 1]), 65, accuracy: 1e-9)
     }
 
+    func testHottestGroupFollowsTheHigherOfTheGroupAverages() throws {
+        func samples(cpu: [Double], gpu: [Double], board: Double = 40) -> [FanTemperatureSample] {
+            cpu.enumerated().map { FanTemperatureSample(sensor: String(format: "Tp%02d", $0.offset), celsius: $0.element) }
+                + gpu.enumerated().map { FanTemperatureSample(sensor: String(format: "Tg%02d", $0.offset), celsius: $0.element) }
+                + [FanTemperatureSample(sensor: "Ts00", celsius: board)]
+        }
+        func input(_ samples: [FanTemperatureSample], weights: [String: Double] = [:]) throws -> Double {
+            try FanCurveEngine.aggregate(samples: samples, sensors: ["Tp*", "Tg*"], weights: weights, aggregation: .hottestGroup)
+        }
+        // 80 °C asks for the same speed whichever block it comes from.
+        XCTAssertEqual(try input(samples(cpu: [80, 80, 80, 80], gpu: [60, 60])), 80, accuracy: 1e-9)
+        XCTAssertEqual(try input(samples(cpu: [60, 60, 60, 60], gpu: [80, 80])), 80, accuracy: 1e-9)
+        // One busy core among four moves it by a quarter of its rise.
+        XCTAssertEqual(try input(samples(cpu: [90, 50, 50, 50], gpu: [45, 45])), 60, accuracy: 1e-9)
+        // A powered-down GPU is ignored; weights still favour a sensor inside its group.
+        XCTAssertEqual(try input(samples(cpu: [70, 70], gpu: [0.5, 0.5])), 70, accuracy: 1e-9)
+        XCTAssertEqual(try input(samples(cpu: [60, 80], gpu: [50]), weights: ["Tp*": 1, "Tp01": 3, "Tg*": 1]), 75, accuracy: 1e-9)
+    }
+
+    func testAnExplicitChoiceWinsOverTheWeights() throws {
+        let samples = [
+            FanTemperatureSample(sensor: "Tp01", celsius: 60),
+            FanTemperatureSample(sensor: "Tp02", celsius: 80),
+            FanTemperatureSample(sensor: "Tg0D", celsius: 50)
+        ]
+        XCTAssertEqual(try FanCurveEngine.aggregate(samples: samples, weights: ["*": 1], aggregation: .hottest), 80)
+        XCTAssertEqual(try FanCurveEngine.aggregate(samples: samples, aggregation: .average), 60, accuracy: 1e-9, "no weights: equal groups")
+        XCTAssertEqual(FanCurveAggregation.implied(byWeights: [:]), .hottest)
+        XCTAssertEqual(FanCurveAggregation.implied(byWeights: ["Tp*": 1]), .average)
+    }
+
     func testWeightsInsideAGroupStillFavourASensor() throws {
         let samples = [
             FanTemperatureSample(sensor: "Tp01", celsius: 60),

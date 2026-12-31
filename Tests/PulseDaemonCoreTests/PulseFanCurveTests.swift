@@ -105,6 +105,44 @@ final class PulseFanCurveTests: XCTestCase {
         }
     }
 
+    func testAggregationRoundTripsAndOnlyAppearsWhenNeeded() throws {
+        let daemon = makeDaemon().daemon
+        let shape = try FanCurveShape(kind: .linear, startCelsius: 60, endCelsius: 90)
+        let sensors = ["Tp*", "Tg*"]
+        var average = FanCurveSpec(name: "mean", sensors: sensors, shape: shape)
+        average.setAggregation(.average)
+        let specs = [
+            FanCurveSpec(name: "group", sensors: sensors, aggregation: .hottestGroup, shape: shape),
+            FanCurveSpec(name: "hot", sensors: sensors, shape: shape),
+            average
+        ]
+        for spec in specs { try daemon.upsertFanCurve(spec, activate: false) }
+
+        let text = try String(contentsOfFile: configPath, encoding: .utf8)
+        XCTAssertEqual(text.components(separatedBy: "aggregation = ").count, 2, "only what the weights don't say")
+        XCTAssertTrue(text.contains("aggregation = \"hottest-group\""), text)
+        let reloaded = makeDaemon().daemon
+        for spec in specs {
+            XCTAssertEqual(try reloaded.fanCurveSpecLocked(named: spec.name), spec)
+        }
+    }
+
+    func testAnUnknownAggregationIsReportedAndLeavesOtherCurvesUsable() throws {
+        try """
+        [[fan.curves]]
+        name = "typo"
+        points = [[60, 1000], [90, "max"]]
+        aggregation = "hotest"
+
+        [[fan.curves]]
+        name = "fine"
+        points = [[60, 1000], [90, "max"]]
+        """.write(toFile: configPath, atomically: true, encoding: .utf8)
+        let list = makeDaemon().daemon.listFanCurves()
+        XCTAssertTrue(list.invalid["typo"]?.contains("hottest-group") == true, "\(list.invalid)")
+        XCTAssertTrue(list.curves.contains { $0.spec.name == "fine" })
+    }
+
     func testPercentagesAreWrittenWithoutFloatingPointNoise() throws {
         let daemon = makeDaemon().daemon
         let shape = try FanCurveShape(kind: .linear, startCelsius: 60, endCelsius: 90, minimumFraction: 0.07, maximumFraction: 0.29)

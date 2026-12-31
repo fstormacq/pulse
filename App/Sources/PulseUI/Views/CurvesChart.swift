@@ -59,7 +59,7 @@ public struct CurvesChart: View {
                 AxisValueLabel { Text("\(value.as(Int.self) ?? 0)%") }
             }
         }
-        .chartXAxisLabel("Smoothed temperature (max of all sensors)")
+        .chartXAxisLabel("Smoothed temperature")
         .chartYAxisLabel("Fan speed (% of the fan's range)")
         .chartLegend(showsLegend ? .visible : .hidden)
         .chartLegend(position: .top, alignment: .leading)

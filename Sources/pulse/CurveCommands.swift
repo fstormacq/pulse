@@ -333,6 +333,9 @@ struct CurveSet: ParsableCommand {
     @Option(name: .long, help: "Comma-separated sensor keys or patterns (Tp*, Tg*, …); 'all' for every sensor.")
     var sensors: String?
 
+    @Option(name: .long, help: "What the curve follows among its sensors: hottest (the hottest sensor), hottest-group (the higher of the CPU and GPU averages) or average (the mean of the group averages).")
+    var use: String?
+
     @Option(name: .long, help: "Cool-down hysteresis in °C.")
     var hysteresis: Double?
 
@@ -425,7 +428,18 @@ struct CurveSet: ParsableCommand {
             spec.points = []
         }
 
-        if let sensors { spec.sensors = parseSensorList(sensors) }
+        if let sensors {
+            spec.sensors = parseSensorList(sensors)
+            // An average is stored as weights on the sensors: move it to the new ones.
+            spec.setAggregation(spec.aggregation)
+        }
+        if let use {
+            guard let aggregation = FanCurveAggregation(rawValue: use.lowercased()) else {
+                let known = FanCurveAggregation.allCases.map(\.rawValue).joined(separator: ", ")
+                throw ValidationError("--use must be one of: \(known).")
+            }
+            spec.setAggregation(aggregation)
+        }
         if let hysteresis { spec.hysteresisCelsius = hysteresis }
         if let rise { spec.riseRate = try FanRateValue(parsing: rise) }
         if let fall { spec.fallRate = try FanRateValue(parsing: fall) }
@@ -564,7 +578,7 @@ func curveSummary(_ spec: FanCurveSpec) -> String {
     } else {
         parts.append(spec.points.sorted { $0.celsius < $1.celsius }.map { "\(number($0.celsius))°:\($0.speed.configString)" }.joined(separator: " "))
     }
-    parts.append(spec.sensors.isEmpty ? "all sensors" : spec.sensors.joined(separator: ","))
+    parts.append((spec.sensors.isEmpty ? "all sensors" : spec.sensors.joined(separator: ",")) + ", \(aggregationText(spec))")
     return parts.joined(separator: " · ")
 }
 
@@ -614,6 +628,14 @@ func curvePreview(_ spec: FanCurveSpec, builtin: Bool, active: Bool, range: FanS
         }
     }
     return out
+}
+
+private func aggregationText(_ spec: FanCurveSpec) -> String {
+    switch spec.aggregation {
+    case .hottest: return "hottest sensor"
+    case .hottestGroup: return "hottest group"
+    case .average: return Set(spec.weights.values).count > 1 ? "weighted average" : "average"
+    }
 }
 
 func idleText(_ idle: FanCurveIdle) -> String {

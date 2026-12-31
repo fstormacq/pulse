@@ -89,6 +89,21 @@ final class CurveCommandsTests: XCTestCase {
         XCTAssertEqual(switched.shape?.steepness, FanCurveShapeKind.sigmoid.defaultSteepness, "a new shape type gets its own default steepness")
     }
 
+    func testUseChoosesWhatTheCurveFollows() throws {
+        let shape = ["--shape", "linear", "--start", "60", "--end", "90", "--sensors", "Tp*,Tg*"]
+        XCTAssertEqual(try build(["a"] + shape).aggregation, .hottest)
+        XCTAssertEqual(try build(["a", "--use", "Hottest-Group"] + shape).aggregation, .hottestGroup)
+        let average = try build(["a", "--use", "average"] + shape)
+        XCTAssertEqual(average.weights, ["Tp*": 1, "Tg*": 1])
+        XCTAssertThrowsError(try build(["a", "--use", "coldest"] + shape))
+
+        // Changing the sensors of an average moves the average to them.
+        let existing = presets + [FanCurveEntryDTO(builtin: false, spec: average)]
+        let gpu = try build(["a", "--sensors", "Tg*"], existing: existing)
+        XCTAssertEqual(gpu.weights, ["Tg*": 1])
+        XCTAssertEqual(gpu.aggregation, .average)
+    }
+
     func testPointsReplaceAShapeAndCannotBeMixedWithShapeOptions() throws {
         let spec = try build(["perf2", "--from", "performance", "--points", "60:10%,90:max"])
         XCTAssertNil(spec.shape)

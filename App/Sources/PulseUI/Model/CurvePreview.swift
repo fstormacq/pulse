@@ -26,7 +26,7 @@ public struct CurvePreview: Equatable, Sendable {
     /// `FanCurveEngine.aggregate` over the readings, as the daemon does it.
     public static func input(spec: FanCurveSpec, temperatures: [TemperatureDTO]) -> Double? {
         let samples = temperatures.map { FanTemperatureSample(sensor: $0.key, celsius: $0.celsius) }
-        return try? FanCurveEngine.aggregate(samples: samples, sensors: spec.sensors, weights: spec.weights)
+        return try? FanCurveEngine.aggregate(samples: samples, sensors: spec.sensors, weights: spec.weights, aggregation: spec.aggregation)
     }
 }
 

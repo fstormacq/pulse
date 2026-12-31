@@ -186,6 +186,8 @@ public struct FanCurveSpec: Codable, Equatable, Sendable {
     /// Sensor keys or glob patterns; empty means every temperature sensor.
     public var sensors: [String]
     public var weights: [String: Double]
+    /// How the sensors become one temperature; `setAggregation` keeps `weights` in step.
+    public var aggregation: FanCurveAggregation
     public var shape: FanCurveShape?
     public var points: [FanCurveSpecPoint]
     public var hysteresisCelsius: Double
@@ -200,6 +202,7 @@ public struct FanCurveSpec: Codable, Equatable, Sendable {
         label: String? = nil,
         sensors: [String] = [],
         weights: [String: Double] = [:],
+        aggregation: FanCurveAggregation? = nil,
         shape: FanCurveShape? = nil,
         points: [FanCurveSpecPoint] = [],
         hysteresisCelsius: Double = 0,
@@ -212,6 +215,7 @@ public struct FanCurveSpec: Codable, Equatable, Sendable {
         self.label = label
         self.sensors = sensors
         self.weights = weights
+        self.aggregation = aggregation ?? .implied(byWeights: weights)
         self.shape = shape
         self.points = points
         self.hysteresisCelsius = hysteresisCelsius
@@ -222,16 +226,18 @@ public struct FanCurveSpec: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, label, sensors, weights, shape, points, hysteresisCelsius, riseRate, fallRate, smoothingSeconds, idle
+        case name, label, sensors, weights, aggregation, shape, points, hysteresisCelsius, riseRate, fallRate, smoothingSeconds, idle
     }
 
-    /// `idle` is absent from older clients and daemons: it defaults to `.system`.
+    /// `idle` and `aggregation` are absent from older clients and daemons: they
+    /// default to `.system` and to what the weights imply.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         name = try container.decode(String.self, forKey: .name)
         label = try container.decodeIfPresent(String.self, forKey: .label)
         sensors = try container.decode([String].self, forKey: .sensors)
         weights = try container.decode([String: Double].self, forKey: .weights)
+        aggregation = try container.decodeIfPresent(FanCurveAggregation.self, forKey: .aggregation) ?? .implied(byWeights: weights)
         shape = try container.decodeIfPresent(FanCurveShape.self, forKey: .shape)
         points = try container.decode([FanCurveSpecPoint].self, forKey: .points)
         hysteresisCelsius = try container.decode(Double.self, forKey: .hysteresisCelsius)
@@ -239,6 +245,19 @@ public struct FanCurveSpec: Codable, Equatable, Sendable {
         fallRate = try container.decodeIfPresent(FanRateValue.self, forKey: .fallRate)
         smoothingSeconds = try container.decodeIfPresent(Double.self, forKey: .smoothingSeconds)
         idle = try container.decodeIfPresent(FanCurveIdle.self, forKey: .idle) ?? .system
+    }
+
+    /// Changes how the sensors are combined. An average is written as equal
+    /// weights on the selected patterns, which Pulse 2.0 reads the same way;
+    /// the other two need no weights.
+    public mutating func setAggregation(_ aggregation: FanCurveAggregation) {
+        self.aggregation = aggregation
+        switch aggregation {
+        case .hottest, .hottestGroup:
+            weights = [:]
+        case .average:
+            weights = Dictionary((sensors.isEmpty ? ["*"] : sensors).map { ($0, 1.0) }, uniquingKeysWith: { first, _ in first })
+        }
     }
 
     /// Whether the curve ever asks for 0% (its floor), where `idle` applies.
@@ -340,6 +359,7 @@ public struct FanCurveSpec: Codable, Equatable, Sendable {
             name: name,
             sensors: sensors,
             sensorWeights: weights,
+            aggregation: aggregation,
             points: resolvedPoints(for: range),
             hysteresisCelsius: hysteresisCelsius,
             slewRateRPMPerSecond: riseRate?.rpmPerSecond(in: range),
@@ -351,9 +371,10 @@ public struct FanCurveSpec: Codable, Equatable, Sendable {
 
 // MARK: - Presets
 
-/// Built-in percent-based profiles. They aggregate every sensor with `max`, like
-/// smctl's `quiet`, because Apple Silicon hot-spots (`Tp*`) lead the heat: they
-/// idle around 55–65 °C and reach 95–105 °C under sustained load.
+/// Built-in percent-based profiles. Silent follows the hottest sensor, like
+/// smctl's `quiet`: Apple Silicon hot-spots (`Tp*`) lead the heat, idle around
+/// 55–65 °C and reach 95–105 °C under sustained load. Balanced and Performance
+/// follow the hotter of the CPU and GPU averages, which idle around 40–50 °C.
 /// Every preset smooths its input over at least ~5 s (EMA time constant), so a
 /// one-second hot-spot spike never revs the fan. Values are starting points to
 /// be tuned against real traces.
@@ -367,21 +388,22 @@ public enum FanCurvePresets {
         hysteresis: 3, rise: 5, fall: 2, smoothing: 10
     )
 
+    /// Starts early, then climbs decisively around 80 °C: a CPU or a GPU at the
+    /// same temperature asks for the same speed.
     public static let balanced = preset(
         name: "balanced", label: "Balanced",
-        shape: (.sigmoid, 70, 100, 0, 1, 8),
-        // Gentle on purpose: ~35 s from 0 to 100 %, ~100 s back down, so the
+        sensors: ["Tp*", "Tg*"], aggregation: .hottestGroup,
+        shape: (.sigmoid, 60, 100, 0, 1, 10),
+        // Gentle on purpose: ~25 s from 0 to 100 %, ~100 s back down, so the
         // fans neither surge on a burst nor stop right after it.
-        hysteresis: 3, rise: 3, fall: 1, smoothing: 6
+        hysteresis: 2, rise: 4, fall: 1, smoothing: 5
     )
 
-    /// Follows the CPU *average* rather than the hottest hot-spot: a single
-    /// busy core (70–80 °C under light load) no longer revs the fan, and a
-    /// straight ramp keeps the response predictable. The CPU average idles
-    /// around 45–55 °C.
+    /// A straight ramp on the hotter of the CPU and GPU averages: predictable,
+    /// and a single busy core (70–80 °C under light load) does not rev the fan.
     public static let performance = preset(
         name: "performance", label: "Performance",
-        sensors: ["Tp*"], weights: ["Tp*": 1],
+        sensors: ["Tp*", "Tg*"], aggregation: .hottestGroup,
         shape: (.linear, 55, 90, 0.1, 1, 1),
         hysteresis: 2, rise: 10, fall: 4, smoothing: 5
     )
@@ -394,7 +416,7 @@ public enum FanCurvePresets {
 
     private static func preset(
         name: String, label: String,
-        sensors: [String] = [], weights: [String: Double] = [:],
+        sensors: [String] = [], aggregation: FanCurveAggregation = .hottest,
         shape: (FanCurveShapeKind, Double, Double, Double, Double, Double),
         hysteresis: Double, rise: Double, fall: Double, smoothing: Double
     ) -> FanCurveSpec {
@@ -404,7 +426,7 @@ public enum FanCurvePresets {
             minimumFraction: shape.3, maximumFraction: shape.4, steepness: shape.5
         )
         return FanCurveSpec(
-            name: name, label: label, sensors: sensors, weights: weights, shape: curveShape,
+            name: name, label: label, sensors: sensors, aggregation: aggregation, shape: curveShape,
             hysteresisCelsius: hysteresis,
             riseRate: .percentPerSecond(rise), fallRate: .percentPerSecond(fall),
             smoothingSeconds: smoothing
