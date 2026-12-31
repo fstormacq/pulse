@@ -276,6 +276,51 @@ final class SensorSelectorTests: XCTestCase {
         XCTAssertThrowsError(try FanCurveEngine.aggregate(samples: samples, sensors: ["Tz*"]))
     }
 
+    /// An M4 has 12 CPU sensors and 4 GPU ones: the same heat must ask for the
+    /// same speed whichever block it comes from.
+    func testAverageCountsEachGroupOnceWhateverItsSensorCount() throws {
+        func samples(cpu: Double, gpu: Double, board: Double) -> [FanTemperatureSample] {
+            (0..<12).map { FanTemperatureSample(sensor: String(format: "Tp%02d", $0), celsius: cpu) }
+                + (0..<4).map { FanTemperatureSample(sensor: String(format: "Tg%02d", $0), celsius: gpu) }
+                + (0..<13).map { FanTemperatureSample(sensor: String(format: "Ts%02d", $0), celsius: board) }
+        }
+        let sensors = ["Tp*", "Tg*"]
+        let equal = ["Tp*": 1.0, "Tg*": 1.0]
+        let hotCPU = samples(cpu: 80, gpu: 60, board: 40)
+        let hotGPU = samples(cpu: 60, gpu: 80, board: 40)
+        XCTAssertEqual(try FanCurveEngine.aggregate(samples: hotCPU, sensors: sensors, weights: equal), 70, accuracy: 1e-9)
+        XCTAssertEqual(try FanCurveEngine.aggregate(samples: hotGPU, sensors: sensors, weights: equal), 70, accuracy: 1e-9)
+        // Every sensor: CPU, GPU and board count for a third each.
+        XCTAssertEqual(try FanCurveEngine.aggregate(samples: hotGPU, weights: ["*": 1]), 60, accuracy: 1e-9)
+        // A pattern's weight is the share of its group, not of each of its sensors.
+        XCTAssertEqual(try FanCurveEngine.aggregate(samples: hotGPU, sensors: sensors, weights: ["Tp*": 1, "Tg*": 3]), 75, accuracy: 1e-9)
+    }
+
+    func testWeightsInsideAGroupStillFavourASensor() throws {
+        let samples = [
+            FanTemperatureSample(sensor: "Tp01", celsius: 60),
+            FanTemperatureSample(sensor: "Tp09", celsius: 80)
+        ]
+        XCTAssertEqual(try FanCurveEngine.aggregate(samples: samples, weights: ["Tp*": 1, "Tp09": 3]), 75, accuracy: 1e-9)
+        // A sensor listed next to its own group is not counted as a group of its own.
+        let withGPU = samples + [FanTemperatureSample(sensor: "Tg0D", celsius: 50)]
+        XCTAssertEqual(
+            try FanCurveEngine.aggregate(samples: withGPU, weights: ["Tp*": 1, "Tp09": 1, "Tg*": 1]), 60, accuracy: 1e-9
+        )
+    }
+
+    func testAverageIgnoresPoweredDownSensorsOfAGroup() throws {
+        let samples = [
+            FanTemperatureSample(sensor: "Tp01", celsius: 80),
+            FanTemperatureSample(sensor: "Tp02", celsius: 80),
+            FanTemperatureSample(sensor: "Tg0C", celsius: 60),
+            FanTemperatureSample(sensor: "Tg0D", celsius: 0.8)
+        ]
+        XCTAssertEqual(
+            try FanCurveEngine.aggregate(samples: samples, sensors: ["Tp*", "Tg*"], weights: ["Tp*": 1, "Tg*": 1]), 70, accuracy: 1e-9
+        )
+    }
+
     func testPoweredDownSensorsDoNotDragAveragesDown() throws {
         let samples = [
             FanTemperatureSample(sensor: "Tp01", celsius: 80),
