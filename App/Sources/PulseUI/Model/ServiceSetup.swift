@@ -21,14 +21,16 @@ public enum ServiceExplainer: String, CaseIterable, Equatable, Sendable {
 /// macOS records where an app was when it was first registered, and the cdhash
 /// of that build (Pulse has no Team ID to be recognised by). It then accepts
 /// any build at that place, and that exact build anywhere. An updated Pulse at
-/// another place is neither: every call fails with "Operation not permitted",
-/// even once the recorded copy is deleted. Measured on macOS 27.3 with a
-/// throwaway app, and with a development build next to the installed Pulse.
+/// another place is neither: every call fails with "Operation not permitted".
+/// Deleting the recorded copy is not enough at once: macOS drops the record of
+/// a deleted app when it cleans its list, seen about a minute after a restart.
+/// Measured on macOS 27.3 with a throwaway app, and with a development build
+/// next to the installed Pulse.
 public enum ServiceRefusal {
     public static func describe(_ error: Error) -> String {
         guard (error as NSError).code == Int(EPERM) else { return error.localizedDescription }
-        return "macOS only accepts Pulse from the place where it was first approved. If you moved Pulse or have another copy of it, "
-            + "put it back there and try again. (\(error.localizedDescription))"
+        return "macOS still links Pulse to another copy, or to the place where it was first approved. Delete the other copy if there is one, "
+            + "restart the Mac, wait a minute and try again. (\(error.localizedDescription))"
     }
 }
 

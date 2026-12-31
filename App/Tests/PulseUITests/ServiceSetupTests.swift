@@ -231,7 +231,7 @@ struct ServiceSetupTests {
             var errorDescription: String? { "Operation not permitted" }
         }
         let refused = ServiceRefusal.describe(Refusal(errorCode: 1))
-        #expect(refused.contains("first approved") && refused.contains("Operation not permitted"))
+        #expect(refused.contains("restart the Mac") && refused.contains("Operation not permitted"))
         #expect(ServiceRefusal.describe(Refusal(errorCode: 22)) == "Operation not permitted", "other errors speak for themselves")
     }
 
