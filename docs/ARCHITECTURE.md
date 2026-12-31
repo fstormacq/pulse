@@ -75,7 +75,7 @@ Modules are listed from the bottom of the dependency graph to the top.
 
 | File | What |
 |---|---|
-| `FanCurveSpec.swift` | A curve as data: points or shape, sensors, hysteresis, rise and fall rates, smoothing, idle behaviour, validation. The built-in presets (`FanCurvePresets`: silent, balanced, performance) and reserved names. |
+| `FanCurveSpec.swift` | A curve as data: points or shape, sensors, hysteresis, rise and fall rates, smoothing, idle behaviour, validation. The built-in presets (`FanCurvePresets`: silent, balanced, performance) and reserved names. A preset changed by the user is saved in the config file as a curve with the preset's name; if that curve is invalid, the original runs. |
 | `FanCurveShape.swift` | The shapes (linear, sigmoid, exponential, logarithmic, steps) as normalized functions, compiled to ~32 points, and `FanSpeedRange` (% ↔ RPM for one fan). |
 | `PolicyEngine.swift` | `FanCurveEngine` (aggregation, smoothing, hysteresis, rate limiting), `FanSafetyGuard`, and the battery and sleep state machines (from smctl). |
 

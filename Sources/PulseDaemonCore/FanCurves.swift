@@ -211,10 +211,11 @@ extension PulseDaemon {
         return abs(current - target) >= threshold
     }
 
-    /// Pulse presets first, then curves from the config file.
+    /// A preset as the user changed it, else as Pulse ships it; then the other
+    /// curves from the config file.
     func fanCurveSpecLocked(named name: String) throws -> FanCurveSpec {
         if let preset = FanCurvePresets.named(name) {
-            return preset
+            return (try? editedPresetLocked(preset)) ?? preset
         }
         guard let curve = config.fan.curves.first(where: { $0.name == name }) else {
             throw DaemonError.unsupported("Fan profile '\(name)' is not configured.")
@@ -222,10 +223,29 @@ extension PulseDaemon {
         return try curve.spec()
     }
 
+    /// The user's version of `preset` from the config file, nil when there is
+    /// none. Throws when it does not hold up: the original then runs, so a typo
+    /// in the file never leaves a preset without a curve.
+    private func editedPresetLocked(_ preset: FanCurveSpec) throws -> FanCurveSpec? {
+        guard let curve = config.fan.curves.first(where: { $0.name == preset.name }) else { return nil }
+        var spec = try curve.spec()
+        spec.label = preset.label
+        try spec.validateContent()
+        return spec
+    }
+
     func listFanCurves() -> FanCurveListDTO {
         queue.sync {
-            var entries = FanCurvePresets.all.map { FanCurveEntryDTO(builtin: true, spec: $0) }
             var invalid: [String: String] = [:]
+            var entries = FanCurvePresets.all.map { preset in
+                do {
+                    let edited = try editedPresetLocked(preset)
+                    return FanCurveEntryDTO(builtin: true, modified: edited != nil && edited != preset, spec: edited ?? preset)
+                } catch {
+                    invalid[preset.name] = String(describing: error)
+                    return FanCurveEntryDTO(builtin: true, spec: preset)
+                }
+            }
             for curve in config.fan.curves where FanCurvePresets.named(curve.name) == nil {
                 do {
                     let spec = try curve.spec()
@@ -239,8 +259,14 @@ extension PulseDaemon {
         }
     }
 
+    /// Saves a curve, new or edited. A preset edited back to its original is
+    /// simply forgotten, so it is no longer reported as modified.
     func upsertFanCurve(_ spec: FanCurveSpec, activate: Bool) throws {
         try spec.validate()
+        var spec = spec
+        let preset = FanCurvePresets.named(spec.name)
+        if let preset { spec.label = preset.label }
+        let isOriginalPreset = spec == preset
         try queue.sync {
             try rejectIfConfigUnreadableLocked()
             for fan in capabilities.fans {
@@ -248,7 +274,9 @@ extension PulseDaemon {
             }
             let entry = FanCurveConfig(spec: spec)
             try saveConfigLocked {
-                if let index = $0.fan.curves.firstIndex(where: { $0.name == spec.name }) {
+                if isOriginalPreset {
+                    $0.fan.curves.removeAll { $0.name == entry.name }
+                } else if let index = $0.fan.curves.firstIndex(where: { $0.name == entry.name }) {
                     $0.fan.curves[index] = entry
                 } else {
                     $0.fan.curves.append(entry)
@@ -261,7 +289,17 @@ extension PulseDaemon {
         }
     }
 
+    /// Deletes a user curve; for a preset, forgets the user's version: the
+    /// original comes back and, if it is active, runs from the next reading.
     func deleteFanCurve(named name: String) throws {
+        if FanCurvePresets.named(name) != nil {
+            try queue.sync {
+                guard config.fan.curves.contains(where: { $0.name == name }) else { return }
+                try saveConfigLocked { $0.fan.curves.removeAll { $0.name == name } }
+                logger.notice("Reset preset \(name, privacy: .public)")
+            }
+            return
+        }
         guard !FanCurvePresets.reservedNames.contains(name) else {
             throw DaemonError.unsupported("'\(name)' is a built-in profile and cannot be deleted.")
         }

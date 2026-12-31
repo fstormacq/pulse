@@ -1,7 +1,7 @@
 import PolicyEngine
 import SwiftUI
 
-/// Sensors and response settings of a user curve, each change undoable.
+/// Sensors and response settings of a curve, each change undoable.
 struct CurveSettingsForm: View {
     @Bindable var model: CurveEditorModel
     /// The daemon allows stopping fans (`[safety] allow_below_minimum = true`).

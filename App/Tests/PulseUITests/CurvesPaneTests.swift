@@ -59,6 +59,21 @@ struct CurveSummaryTests {
 
 @MainActor
 struct CurvesPaneStoreTests {
+    @Test func editAndResetAPreset() async throws {
+        let store = await PulseStore.preview(samples: 2)
+        var edited = FanCurvePresets.balanced
+        edited.hysteresisCelsius = 5
+        #expect(await store.save(edited, activate: false))
+        let entry = try #require(store.curveEntries.first { $0.spec.name == "balanced" })
+        #expect(entry.builtin && entry.modified)
+        #expect(entry.spec == edited)
+
+        #expect(await store.reset(preset: "balanced"))
+        let original = try #require(store.curveEntries.first { $0.spec.name == "balanced" })
+        #expect(original.spec == FanCurvePresets.balanced && !original.modified)
+        #expect(store.activeProfile == "balanced", "a reset never leaves the profile")
+    }
+
     @Test func duplicateCreateRenameDelete() async {
         let store = await PulseStore.preview(samples: 2)
         #expect(store.canEditCurves)

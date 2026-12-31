@@ -37,12 +37,15 @@ final class FanCurveSpecTests: XCTestCase {
         }
     }
 
-    func testReservedNamesNeedExplicitPermission() throws {
+    func testPresetsKeepTheirNamesAndOtherReservedNamesAreRefused() throws {
         var spec = FanCurvePresets.balanced
-        XCTAssertNoThrow(try spec.validate(allowReservedName: true))
-        XCTAssertThrowsError(try spec.validate())
+        XCTAssertNoThrow(try spec.validate(), "a preset can be edited under its own name")
         spec.name = "my-balanced"
         XCTAssertNoThrow(try spec.validate())
+        for name in FanCurvePresets.reservedNames where FanCurvePresets.named(name) == nil {
+            spec.name = name
+            XCTAssertThrowsError(try spec.validate(), name)
+        }
     }
 
     func testContentValidationIgnoresLegacyNames() throws {
@@ -110,7 +113,7 @@ final class FanCurveSpecTests: XCTestCase {
     func testPresetsAreValidAndReserved() throws {
         XCTAssertEqual(FanCurvePresets.all.map(\.name), ["silent", "balanced", "performance"])
         for preset in FanCurvePresets.all {
-            XCTAssertNoThrow(try preset.validate(allowReservedName: true))
+            XCTAssertNoThrow(try preset.validate())
             XCTAssertTrue(FanCurvePresets.reservedNames.contains(preset.name))
             XCTAssertEqual(FanCurvePresets.named(preset.name), preset)
         }

@@ -2,13 +2,13 @@ import Charts
 import PolicyEngine
 import SwiftUI
 
-/// Editor for a user curve: shape picker, interactive chart and shape controls.
+/// Editor for a curve: shape picker, interactive chart and shape controls.
 public struct CurveEditor: View {
     @Bindable var model: CurveEditorModel
     @Binding var unit: FanSpeedUnit
     let hasFanRange: Bool
     let preview: CurvePreview?
-    /// False for presets: same chart and live readout, no handles or controls.
+    /// False without the service: same chart and live readout, no handles or controls.
     let editable: Bool
     /// The daemon allows `idle = off` (`allow_below_minimum`).
     let allowsStopping: Bool

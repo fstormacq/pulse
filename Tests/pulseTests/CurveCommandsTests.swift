@@ -121,7 +121,20 @@ final class CurveCommandsTests: XCTestCase {
     func testNamesAreLowercasedAndValidated() throws {
         XCTAssertEqual(try build(["Night", "--shape", "linear", "--start", "60", "--end", "90"]).name, "night")
         XCTAssertThrowsError(try build(["night mode", "--shape", "linear", "--start", "60", "--end", "90"]).validate())
-        XCTAssertThrowsError(try build(["balanced", "--shape", "linear", "--start", "60", "--end", "90"]).validate(), "reserved")
+        XCTAssertThrowsError(try build(["quiet", "--shape", "linear", "--start", "60", "--end", "90"]).validate(), "reserved")
+    }
+
+    func testAPresetIsEditedInPlace() throws {
+        let spec = try build(["Balanced", "--start", "65"])
+        var expected = FanCurvePresets.balanced
+        expected.shape?.startCelsius = 65
+        XCTAssertEqual(spec, expected, "only what is given changes")
+        XCTAssertNoThrow(try spec.validate())
+        XCTAssertThrowsError(try build(["balanced", "--label", "Mine"]), "presets keep their name")
+
+        XCTAssertNoThrow(try CurveReset.parse(["Balanced"]))
+        XCTAssertThrowsError(try CurveReset.parse(["night"]), "only presets are reset")
+        XCTAssertThrowsError(try CurveDelete.parse(["balanced"]).run(), "refused before asking the service")
     }
 
     // MARK: Rendering

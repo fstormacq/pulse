@@ -9,6 +9,8 @@ public final class SampleService: PulseService, @unchecked Sendable {
     private let lock = NSLock()
     private var profile: String
     private var userCurves: [FanCurveSpec]
+    /// The user's versions of the presets, by name.
+    private var editedPresets: [String: FanCurveSpec] = [:]
     private var tick = 0
     public var failing: Bool
     public var conflictList: [FanControlConflict]
@@ -129,7 +131,9 @@ public final class SampleService: PulseService, @unchecked Sendable {
             if failing { throw PulseClientError("pulsed is not running.") }
             return FanCurveListDTO(
                 activeProfile: profile,
-                curves: FanCurvePresets.all.map { FanCurveEntryDTO(builtin: true, spec: $0) }
+                curves: FanCurvePresets.all.map {
+                    FanCurveEntryDTO(builtin: true, modified: editedPresets[$0.name] != nil, spec: editedPresets[$0.name] ?? $0)
+                }
                     + userCurves.map { FanCurveEntryDTO(builtin: false, spec: $0) },
                 invalid: [:]
             )
@@ -149,14 +153,22 @@ public final class SampleService: PulseService, @unchecked Sendable {
     public func upsert(_ spec: FanCurveSpec, activate: Bool) throws {
         try spec.validate()
         lock.withLock {
-            userCurves.removeAll { $0.name == spec.name }
-            userCurves.append(spec)
+            if let preset = FanCurvePresets.named(spec.name) {
+                editedPresets[spec.name] = spec == preset ? nil : spec
+            } else {
+                userCurves.removeAll { $0.name == spec.name }
+                userCurves.append(spec)
+            }
             if activate { profile = spec.name }
         }
     }
 
     public func delete(curve name: String) throws {
         lock.withLock {
+            guard FanCurvePresets.named(name) == nil else {
+                editedPresets[name] = nil
+                return
+            }
             userCurves.removeAll { $0.name == name }
             if profile == name { profile = "auto" }
         }
