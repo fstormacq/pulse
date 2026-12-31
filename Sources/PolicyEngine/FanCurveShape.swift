@@ -256,10 +256,15 @@ public enum SensorSelector {
         patterns.contains { matches(sensor, pattern: $0) }
     }
 
-    /// The group a sensor belongs to: the first two letters of its SMC key
-    /// (`Tp` CPU, `Tg` GPU, `Ts` board), as in the readings' `group`.
+    /// The group a sensor counts in: the first two letters of its SMC key
+    /// (`Tp` CPU, `Tg` GPU, `Ts` board). Some Macs (M1 Pro) list `TC*` CPU
+    /// sensors next to the `Tp*` ones: one CPU, so one group.
     public static func group(of sensor: String) -> String {
-        String(sensor.prefix(2))
+        switch sensor.prefix(2) {
+        case "TC": return "Tp"
+        case "TG": return "Tg"
+        case let prefix: return String(prefix)
+        }
     }
 
     /// Weight for `sensor`: an exact key wins over patterns; among patterns the

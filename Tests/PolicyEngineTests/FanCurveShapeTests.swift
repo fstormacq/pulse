@@ -296,6 +296,16 @@ final class SensorSelectorTests: XCTestCase {
         XCTAssertEqual(try FanCurveEngine.aggregate(samples: hotGPU, sensors: sensors, weights: ["Tp*": 1, "Tg*": 3]), 75, accuracy: 1e-9)
     }
 
+    /// An M1 Pro lists two families of CPU sensors.
+    func testTwoFamiliesOfCPUSensorsAreOneGroup() throws {
+        let samples = [
+            FanTemperatureSample(sensor: "Tp01", celsius: 80),
+            FanTemperatureSample(sensor: "TC0P", celsius: 70),
+            FanTemperatureSample(sensor: "Tg0D", celsius: 55)
+        ]
+        XCTAssertEqual(try FanCurveEngine.aggregate(samples: samples, weights: ["*": 1]), 65, accuracy: 1e-9)
+    }
+
     func testWeightsInsideAGroupStillFavourASensor() throws {
         let samples = [
             FanTemperatureSample(sensor: "Tp01", celsius: 60),
