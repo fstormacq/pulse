@@ -281,12 +281,13 @@ public struct FanCurveSpec: Codable, Equatable, Sendable {
     }
 
     /// Full validation for new or edited curves: name rules plus `validateContent()`.
-    /// `allowReservedName` is for built-in presets only.
-    public func validate(allowReservedName: Bool = false) throws {
+    /// Built-in presets keep their own names, edited or not; the other reserved
+    /// names are never a curve's.
+    public func validate() throws {
         guard Self.isValidName(name) else {
             throw PolicyError.invalidFanCurve("name '\(name)' must be 1–\(Self.maximumNameLength) characters: lowercase letters, digits, '-' or '_'")
         }
-        guard allowReservedName || !FanCurvePresets.reservedNames.contains(name) else {
+        guard FanCurvePresets.named(name) != nil || !FanCurvePresets.reservedNames.contains(name) else {
             throw PolicyError.invalidFanCurve("name '\(name)' is reserved for a built-in profile")
         }
         try validateContent()
@@ -379,7 +380,7 @@ public struct FanCurveSpec: Codable, Equatable, Sendable {
 /// one-second hot-spot spike never revs the fan. Values are starting points to
 /// be tuned against real traces.
 public enum FanCurvePresets {
-    /// Names that user curves may not take: system modes, smctl built-ins and Pulse presets.
+    /// Names that new curves may not take: system modes, smctl built-ins and Pulse presets.
     public static let reservedNames: Set<String> = ["auto", "manual", "quiet", "full", "silent", "balanced", "performance"]
 
     public static let silent = preset(

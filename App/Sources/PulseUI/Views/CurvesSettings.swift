@@ -3,9 +3,9 @@ import ProductIdentity
 import PulseProtocol
 import SwiftUI
 
-/// The Curves pane: built-in presets and user curves on the left, the selected
-/// curve on the right. Owns the editor of the selected user curve, so unsaved
-/// edits are protected when the selection changes or the window closes.
+/// The Curves pane: presets and user curves on the left, the selected curve on
+/// the right. Owns the editor of the selected curve, so unsaved edits are
+/// protected when the selection changes or the window closes.
 struct CurvesSettings: View {
     let store: PulseStore
     @Bindable var navigation: SettingsNavigation
@@ -18,13 +18,20 @@ struct CurvesSettings: View {
     @State private var renaming: FanCurveSpec?
     @State private var renameText = ""
     @State private var deleting: String?
+    /// The preset about to lose the user's changes.
+    @State private var resetting: FanCurveSpec?
     /// Leaving a curve whose edits could not be saved.
     @State private var unsavable = false
 
     private var entries: [FanCurveEntryDTO] { store.curveEntries }
     private var presets: [FanCurveEntryDTO] { entries.filter(\.builtin) }
     private var userCurves: [FanCurveEntryDTO] { entries.filter { !$0.builtin } }
-    private var invalidNames: [String] { store.invalidCurves.keys.sorted() }
+    /// Unreadable user curves; a preset whose edited version is unreadable
+    /// stays in its place and says so.
+    private var invalidNames: [String] {
+        let presetNames = Set(presets.map(\.spec.name))
+        return store.invalidCurves.keys.filter { !presetNames.contains($0) }.sorted()
+    }
 
     private var selectedEntry: FanCurveEntryDTO? {
         entries.first { $0.spec.name == navigation.selectedCurve }
@@ -94,6 +101,23 @@ struct CurvesSettings: View {
             } else {
                 Text("This cannot be undone.")
             }
+        }
+        .confirmationDialog(
+            "Reset “\(resetting?.label ?? "")” to its default?",
+            isPresented: Binding(get: { resetting != nil }, set: { if !$0 { resetting = nil } })
+        ) {
+            Button("Reset to Default", role: .destructive) {
+                if let preset = resetting { reset(preset) }
+            }
+        } message: {
+            Text("Your changes to this preset will be lost.")
+        }
+    }
+
+    private func reset(_ preset: FanCurveSpec) {
+        Task {
+            if editor?.draft.spec.name == preset.name { editor?.revert() }
+            await store.reset(preset: preset.name)
         }
     }
 
@@ -165,6 +189,8 @@ struct CurvesSettings: View {
                   systemImage: PulseStore.symbol(for: spec.name, builtin: entry.builtin))
             if edited {
                 Text("Edited").font(.caption).foregroundStyle(.secondary)
+            } else if entry.modified {
+                Text("Modified").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             if store.activeProfile == spec.name {
@@ -184,7 +210,13 @@ struct CurvesSettings: View {
             .disabled(!store.canControlFans || store.activeProfile == entry.spec.name)
         Button("Duplicate") { duplicate(entry.spec) }
             .disabled(!store.canEditCurves)
-        if !entry.builtin {
+        if entry.builtin {
+            if entry.modified {
+                Divider()
+                Button("Reset to Default…", role: .destructive) { resetting = entry.spec }
+                    .disabled(!store.canEditCurves)
+            }
+        } else {
             Divider()
             Button("Rename…") { startRename(entry.spec) }
                 .disabled(!store.canEditCurves)
@@ -207,10 +239,10 @@ struct CurvesSettings: View {
                 conflictBanner(saved: saved, editor: editor)
             }
             if let entry = selectedEntry {
-                CurveDetail(store: store, entry: entry, editor: entry.builtin || !store.canEditCurves ? nil : editor,
+                CurveDetail(store: store, entry: entry, editor: store.canEditCurves ? editor : nil,
                             saving: saving, saveError: saveError,
                             save: { activate in Task { await save(activate: activate) } },
-                            duplicate: { duplicate(entry.spec) },
+                            reset: { resetting = entry.spec },
                             rename: { startRename(entry.spec) },
                             delete: { deleting = entry.spec.name })
             } else if let name = navigation.selectedCurve, let reason = store.invalidCurves[name] {
@@ -263,11 +295,11 @@ struct CurvesSettings: View {
 
     // MARK: Editing
 
-    /// One editor per selected user curve, kept while it stays selected.
+    /// One editor per selected curve, kept while it stays selected.
     private func loadEditor() {
         conflict = nil
         saveError = nil
-        guard let entry = selectedEntry, !entry.builtin else {
+        guard let entry = selectedEntry else {
             editor = nil
             navigation.editor = nil
             return
@@ -363,8 +395,8 @@ struct CurvesSettings: View {
     }
 }
 
-/// The selected curve: header with actions, then the editor (user curves) or
-/// a read-only chart and summary (presets).
+/// The selected curve: header with actions, then the editor or, without the
+/// service, a read-only chart and summary.
 struct CurveDetail: View {
     let store: PulseStore
     let entry: FanCurveEntryDTO
@@ -372,7 +404,7 @@ struct CurveDetail: View {
     let saving: Bool
     let saveError: String?
     let save: (_ activate: Bool) -> Void
-    let duplicate: () -> Void
+    let reset: () -> Void
     let rename: () -> Void
     let delete: () -> Void
     @AppStorage(SettingsKey.fanSpeedUnit) private var unit: FanSpeedUnit = .rpm
@@ -447,18 +479,19 @@ struct CurveDetail: View {
                 .frame(width: 32)
             VStack(alignment: .leading, spacing: 2) {
                 Text(spec.label ?? spec.name.capitalized).font(.title3.weight(.semibold))
-                Text(entry.builtin ? "Built-in preset, read-only" : "\(ProductIdentity.cliName) profile \(spec.name)")
+                Text(entry.builtin ? presetSubtitle : "\(ProductIdentity.cliName) profile \(spec.name)")
                     .font(entry.builtin ? .caption : .caption.monospaced())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(unreadable ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
                     .textSelection(.enabled)
             }
             Spacer()
             if entry.builtin {
-                Button("Duplicate", action: duplicate)
-                    .disabled(!store.canEditCurves)
+                if entry.modified || unreadable {
+                    Button("Reset to Default…", action: reset)
+                        .disabled(!store.canEditCurves)
+                }
             } else {
                 Menu {
-                    Button("Duplicate", action: duplicate)
                     Button("Rename…", action: rename)
                     Divider()
                     Button("Delete…", role: .destructive, action: delete)
@@ -474,6 +507,14 @@ struct CurveDetail: View {
                 .disabled(isDirty || !store.canControlFans)
             activateButton
         }
+    }
+
+    /// The user's version of this preset is in the config file but can't be read.
+    private var unreadable: Bool { entry.builtin && store.invalidCurves[entry.spec.name] != nil }
+
+    private var presetSubtitle: String {
+        if unreadable { return "Your version can't be read: the original runs" }
+        return entry.modified ? "Preset, modified" : "Preset"
     }
 
     private func openStressTest() {

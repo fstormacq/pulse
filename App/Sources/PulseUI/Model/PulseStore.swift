@@ -388,6 +388,13 @@ public final class PulseStore {
         await perform { try $0.delete(curve: name) }
     }
 
+    /// Forgets the user's changes to a preset: for the daemon, deleting a
+    /// preset brings its original back.
+    @discardableResult
+    public func reset(preset name: String) async -> Bool {
+        await perform { try $0.delete(curve: name) }
+    }
+
     /// Saves a copy of `spec` under a new name and returns that name.
     public func duplicate(_ spec: FanCurveSpec) async -> String? {
         var copy = spec
@@ -475,7 +482,7 @@ public final class PulseStore {
 
     var curveNames: Set<String> { Set(curveEntries.map(\.spec.name)).union(invalidCurves.keys) }
 
-    /// User curves can be created and changed only through the daemon.
+    /// Curves can be created and changed only through the daemon.
     public var canEditCurves: Bool { daemonState.isConnected }
 
     public var canControlFans: Bool { daemonState.isConnected && !fans.isEmpty }

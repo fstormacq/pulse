@@ -63,6 +63,10 @@ final class ReportFixesTests: XCTestCase {
         )
         let custom = CurveList.customOnly(list)
         XCTAssertEqual(custom.curves.map(\.spec.name), ["night"])
+        var changed = list
+        changed.curves[1].modified = true
+        XCTAssertEqual(CurveList.customOnly(changed).curves.map(\.spec.name), ["balanced", "night"], "and the presets you changed")
+        XCTAssertTrue(CurveList.render(changed).contains("modified"))
         XCTAssertFalse(CurveList.renderCustom(custom).contains("auto"))
         XCTAssertTrue(CurveList.renderCustom(CurveList.customOnly(FanCurveListDTO(
             activeProfile: "auto", curves: FanCurvePresets.all.map { FanCurveEntryDTO(builtin: true, spec: $0) }, invalid: [:]

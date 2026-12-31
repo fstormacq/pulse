@@ -202,14 +202,14 @@ struct StressCommand: ParsableCommand {
 struct CurveCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "curve",
-        abstract: "List, show, create and delete fan curves.",
+        abstract: "List, show, create, edit and delete fan curves.",
         discussion: "Example: \(ProductIdentity.cliName) curve show balanced",
-        subcommands: [CurveList.self, CurveShow.self, CurveSet.self, CurveDelete.self]
+        subcommands: [CurveList.self, CurveShow.self, CurveSet.self, CurveReset.self, CurveDelete.self]
     )
 }
 
 struct CurveList: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "list", abstract: "Your own curves ('\(ProductIdentity.cliName) profile' lists every profile).",
+    static let configuration = CommandConfiguration(commandName: "list", abstract: "Your own curves and the presets you changed ('\(ProductIdentity.cliName) profile' lists every profile).",
         discussion: "Example: \(ProductIdentity.cliName) curve list")
 
     @Flag(name: .long, help: "Print machine-readable JSON.")
@@ -224,16 +224,21 @@ struct CurveList: ParsableCommand {
         print(Self.renderCustom(list), terminator: "")
     }
 
-    /// The list without the built-in presets: what `curve` manages.
+    /// The list without the untouched presets: what the user made or changed.
     static func customOnly(_ list: FanCurveListDTO) -> FanCurveListDTO {
-        FanCurveListDTO(activeProfile: list.activeProfile, curves: list.curves.filter { !$0.builtin }, invalid: list.invalid)
+        FanCurveListDTO(activeProfile: list.activeProfile, curves: list.curves.filter { !$0.builtin || $0.modified }, invalid: list.invalid)
     }
 
     static func renderCustom(_ list: FanCurveListDTO) -> String {
         guard !list.curves.isEmpty || !list.invalid.isEmpty else {
-            return "No curves of your own yet. Start from a preset: \(ProductIdentity.cliName) curve set night --from balanced\n"
+            return "No curves of your own yet. Change a preset (\(ProductIdentity.cliName) curve set balanced --start 65) or make a new curve (\(ProductIdentity.cliName) curve set night --from balanced).\n"
         }
         return render(list, includeAuto: false)
+    }
+
+    private static func kind(_ entry: FanCurveEntryDTO) -> String {
+        guard entry.builtin else { return "custom" }
+        return entry.modified ? "modified" : "built-in"
     }
 
     /// The profiles, the active one marked (shared with `pulse profile`).
@@ -241,7 +246,7 @@ struct CurveList: ParsableCommand {
         var out = ""
         let rows = (includeAuto ? [("auto", "system", "macOS controls the fans")] : [])
             + list.curves.map { entry in
-                (entry.spec.name, entry.builtin ? "built-in" : "custom", curveSummary(entry.spec))
+                (entry.spec.name, kind(entry), curveSummary(entry.spec))
             }
         let width = (rows.map(\.0) + list.invalid.keys).map(\.count).max().map { $0 + 2 } ?? 14
         for (name, kind, summary) in rows {
@@ -278,21 +283,23 @@ struct CurveShow: ParsableCommand {
             print(try CLIJSON.encodeString(entry))
             return
         }
-        print(curvePreview(entry.spec, builtin: entry.builtin, active: list.activeProfile == name, range: fanRange(client: client, index: fan)))
+        print(curvePreview(entry.spec, builtin: entry.builtin, modified: entry.modified, active: list.activeProfile == name,
+                           range: fanRange(client: client, index: fan)))
     }
 }
 
 struct CurveSet: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "set",
-        abstract: "Create or update a curve. Options not given keep their current value.",
+        abstract: "Create a curve, or change one (presets included). Options not given keep their current value.",
         discussion: """
         Shapes: \(FanCurveShapeKind.allCases.map(\.rawValue).joined(separator: ", ")).
         Speeds are percentages of each fan's range (0% = its minimum RPM).
 
         Examples:
           \(ProductIdentity.cliName) curve set night --shape sigmoid --start 75 --end 100 --max 60% --activate
-          \(ProductIdentity.cliName) curve set work --from balanced --start 65
+          \(ProductIdentity.cliName) curve set balanced --start 65
+          \(ProductIdentity.cliName) curve set work --from balanced --use hottest-group
           \(ProductIdentity.cliName) curve set custom --points 60:10%,80:45%,95:max --sensors 'Tp*'
         """
     )
@@ -378,6 +385,9 @@ struct CurveSet: ParsableCommand {
         }
         try withDaemon { try client.upsertFanCurve(spec, activate: activate) }
         print("Saved curve '\(spec.name)'\(activate ? " and made it the active profile" : "").")
+        if FanCurvePresets.named(spec.name) != nil {
+            print("'\(ProductIdentity.cliName) curve reset \(spec.name)' brings the original preset back.")
+        }
     }
 
     func buildSpec(existing: [FanCurveEntryDTO]) throws -> FanCurveSpec {
@@ -390,12 +400,18 @@ struct CurveSet: ParsableCommand {
             spec = source.spec
             spec.name = name
             spec.label = nil
-        } else if let current = existing.first(where: { $0.spec.name == name && !$0.builtin }) {
+        } else if let current = existing.first(where: { $0.spec.name == name }) {
+            // A preset is edited in place too: `curve reset` brings the original back.
             spec = current.spec
         } else {
             spec = FanCurveSpec(name: name)
         }
-        if let label { spec.label = label.isEmpty ? nil : label }
+        if let label {
+            guard FanCurvePresets.named(name) == nil else {
+                throw ValidationError("--label does not apply to '\(name)': presets keep their name.")
+            }
+            spec.label = label.isEmpty ? nil : label
+        }
 
         if let points {
             guard shape == nil, start == nil, end == nil, min == nil, max == nil, steepness == nil, steps == nil else {
@@ -462,8 +478,34 @@ struct CurveDelete: ParsableCommand {
     var name: String
 
     func run() throws {
-        try withDaemon { try DaemonClient().deleteFanCurve(named: name.lowercased()) }
-        print("Deleted curve '\(name.lowercased())'.")
+        let name = name.lowercased()
+        guard FanCurvePresets.named(name) == nil else {
+            throw CLIError("'\(name)' is a preset and cannot be deleted. To undo your changes: \(ProductIdentity.cliName) curve reset \(name)")
+        }
+        try withDaemon { try DaemonClient().deleteFanCurve(named: name) }
+        print("Deleted curve '\(name)'.")
+    }
+}
+
+struct CurveReset: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "reset", abstract: "Undo your changes to a preset.",
+        discussion: "Example: \(ProductIdentity.cliName) curve reset balanced")
+
+    @Argument(help: "Preset name: silent, balanced or performance.")
+    var name: String
+
+    func validate() throws {
+        guard FanCurvePresets.named(name.lowercased()) != nil else {
+            let known = FanCurvePresets.all.map(\.name).joined(separator: ", ")
+            throw ValidationError("'\(name)' is not a preset (\(known)).")
+        }
+    }
+
+    func run() throws {
+        let name = name.lowercased()
+        // For a preset, deleting means forgetting the user's version.
+        try withDaemon { try DaemonClient().deleteFanCurve(named: name) }
+        print("'\(name)' is back to the original preset.")
     }
 }
 
@@ -582,8 +624,8 @@ func curveSummary(_ spec: FanCurveSpec) -> String {
     return parts.joined(separator: " · ")
 }
 
-func curvePreview(_ spec: FanCurveSpec, builtin: Bool, active: Bool, range: FanSpeedRange) -> String {
-    var out = "\(spec.name)\(builtin ? " (built-in)" : "")\(active ? " — active" : "")\n"
+func curvePreview(_ spec: FanCurveSpec, builtin: Bool, modified: Bool = false, active: Bool, range: FanSpeedRange) -> String {
+    var out = "\(spec.name)\(modified ? " (built-in, modified)" : builtin ? " (built-in)" : "")\(active ? " — active" : "")\n"
     out += "  \(curveSummary(spec))\n"
     var tuning = ["hysteresis \(number(spec.hysteresisCelsius)) °C"]
     if let rise = spec.riseRate { tuning.append("rise \(rise.configString)/s") }

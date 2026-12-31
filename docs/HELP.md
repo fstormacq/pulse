@@ -37,7 +37,7 @@ On **Auto**, macOS drives the fans exactly as it would without Pulse.
 | **Balanced** | Calm at rest, a clear rise around 80 °C. | the hotter of the CPU and GPU (averages) | 60–100 °C |
 | **Performance** | A straight ramp that cools early, for sustained work. Never below 10 %. | the hotter of the CPU and GPU (averages) | 55–90 °C |
 
-The presets are read-only. Duplicate one in **Settings › Curves** to make your own version.
+You can change a preset directly in **Settings › Curves**. It is then marked *Modified*, and **Reset to Default** brings back the original. A preset can't be renamed or deleted. In Terminal, the same actions are `pulse curve set balanced --start 58` and `pulse curve reset balanced`.
 
 ## Reading a curve
 
