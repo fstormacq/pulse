@@ -21,7 +21,7 @@ struct HelpDocumentTests {
             let range = "\(Int(shape.startCelsius))–\(Int(shape.endCelsius)) °C"
             let row = try #require(text.split(separator: "\n").first { $0.hasPrefix("| **\(preset.label ?? "")** |") }, "\(preset.name)")
             #expect(row.contains(range), "\(preset.name): \(range)")
-            #expect(row.contains(preset.weights.isEmpty ? "hottest sensor" : "CPU average"))
+            #expect(row.contains(preset.aggregation == .hottest ? "the hottest sensor" : "the hotter of the CPU and GPU"))
             if shape.minimumFraction > 0 {
                 #expect(row.contains("Never below \(Int((shape.minimumFraction * 100).rounded())) %"))
             }

@@ -34,7 +34,9 @@ extension FanCurveConfig {
             label: spec.label,
             shape: spec.shape.map(FanShapeConfig.init(shape:)),
             smoothing: spec.smoothingSeconds,
-            idle: spec.idle == .system ? nil : spec.idle.rawValue
+            idle: spec.idle == .system ? nil : spec.idle.rawValue,
+            // Only what the weights don't already say, so files stay as they were.
+            aggregation: spec.aggregation == .implied(byWeights: spec.weights) ? nil : spec.aggregation.rawValue
         )
     }
 
@@ -57,6 +59,13 @@ extension FanCurveConfig {
             label: label,
             sensors: sensors,
             weights: weights ?? [:],
+            aggregation: try aggregation.map { value in
+                guard let aggregation = FanCurveAggregation(rawValue: value) else {
+                    let known = FanCurveAggregation.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", ")
+                    throw DaemonError.unsupported("Fan curve '\(name)' aggregation must be one of \(known).")
+                }
+                return aggregation
+            },
             shape: try shape?.shape(),
             points: points,
             hysteresisCelsius: hysteresis,

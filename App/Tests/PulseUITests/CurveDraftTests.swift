@@ -4,7 +4,7 @@ import Testing
 @testable import PulseUI
 
 struct CurveDraftTests {
-    func userCurve(_ preset: FanCurveSpec = FanCurvePresets.balanced) -> CurveDraft {
+    func userCurve(_ preset: FanCurveSpec = FanCurveSpec.sample) -> CurveDraft {
         var spec = preset
         spec.name = "mine"
         spec.label = "Mine"
@@ -154,12 +154,16 @@ struct CurveDraftTests {
         draft.setSensorGroups([.gpu, .cpu])
         #expect(draft.spec.sensors == ["Tp*", "Tg*"])
         #expect(draft.spec.weights == ["Tp*": 1, "Tg*": 1], "average follows the selection")
+        draft.setAggregation(.hottestGroup)
+        #expect(draft.spec.weights.isEmpty)
+        draft.setSensorGroups([.gpu])
+        #expect(draft.aggregation == .hottestGroup, "the choice stays when the sensors change")
         draft.setAggregation(.hottest)
         #expect(draft.spec.weights.isEmpty)
         expectValid(draft)
 
         // Hand-written keys are preserved.
-        var custom = CurveDraft(FanCurveSpec(name: "c", sensors: ["Tp0E", "Tg*"], shape: FanCurvePresets.balanced.shape))
+        var custom = CurveDraft(FanCurveSpec(name: "c", sensors: ["Tp0E", "Tg*"], shape: FanCurveSpec.sample.shape))
         #expect(custom.customSensors == ["Tp0E"])
         custom.setSensorGroups([.cpu])
         #expect(custom.spec.sensors == ["Tp*", "Tp0E"])
@@ -181,7 +185,7 @@ struct CurveDraftTests {
         #expect(draft.spec.smoothingSeconds == 120)
         expectValid(draft)
 
-        let rpm = CurveDraft(FanCurveSpec(name: "r", shape: FanCurvePresets.balanced.shape, riseRate: .rpmPerSecond(400)),
+        let rpm = CurveDraft(FanCurveSpec(name: "r", shape: FanCurveSpec.sample.shape, riseRate: .rpmPerSecond(400)),
                              range: FanSpeedRange(minimumRPM: 1000, maximumRPM: 5000))
         #expect(rpm.riseRatePercent == 10)
     }

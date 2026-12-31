@@ -140,6 +140,9 @@ struct FanCurveConfig: Codable, Equatable, Sendable {
     var smoothing: Double?
     /// "system" (default), "minimum" or "off"; see FanCurveIdle.
     var idle: String?
+    /// "hottest", "hottest-group" or "average"; absent, the weights decide
+    /// (see FanCurveAggregation.implied).
+    var aggregation: String?
 
     init(
         name: String,
@@ -152,7 +155,8 @@ struct FanCurveConfig: Codable, Equatable, Sendable {
         label: String? = nil,
         shape: FanShapeConfig? = nil,
         smoothing: Double? = nil,
-        idle: String? = nil
+        idle: String? = nil,
+        aggregation: String? = nil
     ) {
         self.name = name
         self.sensors = sensors
@@ -165,11 +169,12 @@ struct FanCurveConfig: Codable, Equatable, Sendable {
         self.shape = shape
         self.smoothing = smoothing
         self.idle = idle
+        self.aggregation = aggregation
     }
 
     enum CodingKeys: String, CodingKey {
         case name, sensors, points, hysteresis, slew_rate, fall_slew_rate, weights
-        case label, shape, smoothing, idle
+        case label, shape, smoothing, idle, aggregation
     }
 
     // Custom decoding so optional numeric tuning fields default rather than throwing
@@ -188,6 +193,7 @@ struct FanCurveConfig: Codable, Equatable, Sendable {
         shape = try container.decodeIfPresent(FanShapeConfig.self, forKey: .shape)
         smoothing = try container.decodeLenientDoubleIfPresent(forKey: .smoothing)
         idle = try container.decodeIfPresent(String.self, forKey: .idle)
+        aggregation = try container.decodeIfPresent(String.self, forKey: .aggregation)
     }
 }
 
@@ -495,6 +501,7 @@ enum TOMLFormat {
         if let rate = curve.fall_slew_rate { lines.append("fall_slew_rate = \(rateLiteral(rate))") }
         if let smoothing = curve.smoothing { lines.append("smoothing = \(smoothing)") }
         if let idle = curve.idle { lines.append("idle = \(string(idle))") }
+        if let aggregation = curve.aggregation { lines.append("aggregation = \(string(aggregation))") }
         if let weights = curve.weights, !weights.isEmpty {
             let pairs = weights.sorted { $0.key < $1.key }.map { "\(string($0.key)) = \($0.value)" }.joined(separator: ", ")
             lines.append("weights = { \(pairs) }")

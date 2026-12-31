@@ -7,7 +7,7 @@ import Testing
 @MainActor
 struct CurveEditorModelTests {
     func makeModel() -> (CurveEditorModel, UndoManager) {
-        var spec = FanCurvePresets.balanced
+        var spec = FanCurveSpec.sample
         spec.name = "mine"
         let model = CurveEditorModel(spec: spec, range: FanSpeedRange(minimumRPM: 1000, maximumRPM: 4900))
         let undo = UndoManager()

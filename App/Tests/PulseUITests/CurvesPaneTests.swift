@@ -40,17 +40,17 @@ struct CurveNamingTests {
 
 struct CurveSummaryTests {
     @Test func presetsReadPlainly() {
-        #expect(CurveSummary.shape(FanCurvePresets.balanced) == "S-curve, 70–100 °C, 0–100 %, steepness 8")
+        #expect(CurveSummary.shape(FanCurvePresets.balanced) == "S-curve, 60–100 °C, 0–100 %, steepness 10")
         #expect(CurveSummary.shape(FanCurvePresets.performance) == "Linear, 55–90 °C, 10–100 %")
-        #expect(CurveSummary.sensors(FanCurvePresets.performance) == "CPU, average")
-        #expect(CurveSummary.response(FanCurvePresets.balanced) == "up 3 %/s, down 1 %/s")
-        #expect(CurveSummary.smoothing(FanCurvePresets.balanced) == "6 s")
-        #expect(CurveSummary.sensors(FanCurvePresets.balanced) == "All sensors, hottest")
+        #expect(CurveSummary.sensors(FanCurvePresets.performance) == "CPU, GPU, hottest group")
+        #expect(CurveSummary.response(FanCurvePresets.balanced) == "up 4 %/s, down 1 %/s")
+        #expect(CurveSummary.smoothing(FanCurvePresets.balanced) == "5 s")
+        #expect(CurveSummary.sensors(FanCurvePresets.silent) == "All sensors, hottest sensor")
         let points = FanCurveSpec(name: "p", sensors: ["Tp*", "Tg*"], weights: ["Tp*": 1], points: [.init(40, .percent(0)), .init(90, .maximum)])
         #expect(CurveSummary.shape(points) == "2 points")
         #expect(CurveSummary.sensors(points) == "CPU, GPU, average")
         var weighted = points
-        weighted.weights = ["Tp*": 2, "Tg*": 1]
+        weighted.weights = ["Tp*": 2, "Tg*": 1] // written by hand
         #expect(CurveSummary.sensors(weighted) == "CPU, GPU, weighted average")
         #expect(CurveSummary.hysteresis(points) == "None")
         #expect(CurveSummary.response(points) == "up immediately, down immediately")

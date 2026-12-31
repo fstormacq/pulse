@@ -84,6 +84,27 @@ final class FanCurveSpecTests: XCTestCase {
         }
     }
 
+    /// Clients and daemons older than 2.1 send no `aggregation`.
+    func testASpecWithoutAggregationFollowsItsWeights() throws {
+        func decode(weights: String) throws -> FanCurveSpec {
+            let json = #"{"name":"old","sensors":["Tp*"],"weights":\#(weights),"points":[],"hysteresisCelsius":0}"#
+            return try JSONDecoder().decode(FanCurveSpec.self, from: Data(json.utf8))
+        }
+        XCTAssertEqual(try decode(weights: "{}").aggregation, .hottest)
+        XCTAssertEqual(try decode(weights: #"{"Tp*":1}"#).aggregation, .average)
+    }
+
+    func testSetAggregationKeepsTheWeightsInStep() throws {
+        var spec = FanCurveSpec(name: "a", sensors: ["Tp*", "Tg*"], shape: FanCurvePresets.balanced.shape)
+        XCTAssertEqual(spec.aggregation, .hottest)
+        spec.setAggregation(.average)
+        XCTAssertEqual(spec.weights, ["Tp*": 1, "Tg*": 1], "what Pulse 2.0 reads as an average")
+        spec.setAggregation(.hottestGroup)
+        XCTAssertEqual(spec.weights, [:])
+        let curve = try spec.resolve(for: FanSpeedRange(minimumRPM: 1000, maximumRPM: 4900))
+        XCTAssertEqual(curve.aggregation, .hottestGroup, "the daemon runs what the spec says")
+    }
+
     // MARK: Presets
 
     func testPresetsAreValidAndReserved() throws {
@@ -105,11 +126,15 @@ final class FanCurveSpecTests: XCTestCase {
             XCTAssertLessThanOrEqual(values[0], values[1], "silent ≤ balanced at \(celsius)C")
             XCTAssertLessThanOrEqual(values[1], values[2], "balanced ≤ performance at \(celsius)C")
         }
-        // Idle hot-spots (~60C) stay near the floor on the hottest-sensor
-        // presets; Performance reads the CPU average, which idles near 50C.
+        // Idle hot-spots (~60C) stay near the floor on Silent, as do the CPU and
+        // GPU averages (they idle near 50C) that the other two follow.
         XCTAssertTrue(fractions(60).prefix(2).allSatisfy { $0 <= 0.1 + 1e-9 })
         XCTAssertEqual(FanCurvePresets.performance.shape!.fraction(at: 50), 0.1, accuracy: 1e-9)
-        XCTAssertEqual(FanCurvePresets.performance.weights, ["Tp*": 1], "Performance averages the CPU sensors")
+        XCTAssertEqual(FanCurvePresets.silent.aggregation, .hottest)
+        for preset in [FanCurvePresets.balanced, FanCurvePresets.performance] {
+            XCTAssertEqual(preset.aggregation, .hottestGroup, "\(preset.name): a hot GPU counts like a hot CPU")
+            XCTAssertEqual(preset.sensors, ["Tp*", "Tg*"], preset.name)
+        }
         // Every preset reaches full speed before the 110C hot-spot hard ceiling.
         XCTAssertTrue(fractions(105).allSatisfy { $0 == 1 })
     }
