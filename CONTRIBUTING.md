@@ -73,7 +73,7 @@ The [pull request template](.github/pull_request_template.md) has a section for 
 
 Unit tests never touch the SMC: they run on fakes (`SampleService` in the app, a fake SMC backend in the daemon tests). CI machines have no fans to drive. A change to fan control therefore needs a run on a real Mac:
 
-1. Build and install your version: `scripts/signing/make-identity.sh --dev` once (see [Signing](#signing)), then `make app`, open `dist/Pulse.app`, and **Install…** (or **Settings › Service › Restart** when its service already runs). For the CLI only: `swift build -c release && sudo .build/release/pulse service install`.
+1. Build and install your version: `scripts/signing/make-identity.sh --dev` once (see [Signing](#signing)), then `make app`, open `dist/Pulse.app`, and **Install…** (or **Settings › Service › Restart** when its service already runs). For the CLI only: `swift build -c release && sudo .build/release/pulse service install`. Use that one too when Pulse is already installed in `/Applications`: macOS records one place for Pulse and refuses the service of a second copy ("Operation not permitted"). Uninstall the service in the installed Pulse first. If the refusal is already there, delete `dist/Pulse.app`, restart the Mac and wait a minute.
 2. `pulse doctor --test-fans` checks that every fan obeys and hands them back.
 3. `pulse stress <profile>` (or **Stress Test…** in the app) heats the Mac under a curve and shows how the fans respond.
 4. `scripts/hardware-campaign.sh` runs the full campaign (install, profiles, sleep, `kill -9`, safety guard, reboot…) and writes a report in `docs/campaign/`.

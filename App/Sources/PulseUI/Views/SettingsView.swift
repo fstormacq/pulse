@@ -145,7 +145,7 @@ struct GeneralSettings: View {
                             try ServiceInstaller.setLaunchesAtLogin(enabled)
                             loginError = nil
                         } catch {
-                            loginError = error.localizedDescription
+                            loginError = ServiceRefusal.describe(error)
                             launchAtLogin = ServiceInstaller.launchesAtLogin
                         }
                     }
@@ -279,6 +279,8 @@ struct ServiceSettings: View {
     /// One sentence under the status: where the service comes from, or what to do.
     private var statusHelp: String {
         switch setup.status {
+        case .running(_, .app) where setup.otherCopyPath != nil:
+            "This service was installed by another copy of Pulse, in \(setup.otherCopyPath ?? ""). Open that copy to restart or uninstall it."
         case .running(_, .app):
             "A small service inside Pulse sets the fan speeds. macOS runs it, approved in System Settings › Login Items."
         case .running(_, .classic):
@@ -356,10 +358,12 @@ struct ServiceSettings: View {
             Section {
                 LabeledContent {
                     Button("Uninstall Pulse Completely…", role: .destructive) { confirmingRemoval = true }
-                        .disabled(setup.working)
+                        .disabled(setup.working || setup.otherCopyPath != nil)
                 } label: {
                     Text("Remove Pulse")
-                    Text("The service, your curves and settings, the \(ProductIdentity.cliName) command, and the app.")
+                    Text(setup.otherCopyPath == nil
+                         ? "The service, your curves and settings, the \(ProductIdentity.cliName) command, and the app."
+                         : "Available in the copy of Pulse that installed the service.")
                 }
             }
             if let error = setup.error {
@@ -457,6 +461,10 @@ struct ServiceSettings: View {
         case .notResponding:
             Button("Approve Again…") { setup.begin(.reapprove) }
             Button("Uninstall…", role: .destructive) { confirmingUninstall = true }
+        case .running(_, .app) where setup.otherCopyPath != nil:
+            Button("Show Other Copy") {
+                if let path = setup.otherCopyPath { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+            }
         case .running(_, .app):
             Button("Restart") { Task { await setup.restart() } }
             Button("Uninstall…", role: .destructive) { confirmingUninstall = true }
