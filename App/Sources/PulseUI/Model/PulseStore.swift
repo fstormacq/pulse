@@ -404,16 +404,13 @@ public final class PulseStore {
         return await save(copy, activate: false) ? copy.name : nil
     }
 
-    /// Saves a new curve (Balanced's shape, as a sensible start) and returns its name.
-    public func createCurve() async -> String? {
-        let labels = Set(curveEntries.compactMap(\.spec.label))
-        var label = "Custom"
-        var index = 2
-        while labels.contains(label) { label = "Custom \(index)"; index += 1 }
-        var spec = FanCurvePresets.balanced
+    /// Saves a new curve under `label` and returns the name made from it.
+    public func createCurve(_ spec: FanCurveSpec, label: String, activate: Bool = false) async -> String? {
+        guard let label = CurveNaming.cleanLabel(label) else { return nil }
+        var spec = spec
         spec.label = label
         spec.name = CurveNaming.uniqueName(base: label, existing: curveNames)
-        return await save(spec, activate: false) ? spec.name : nil
+        return await save(spec, activate: activate) ? spec.name : nil
     }
 
     /// Changes a user curve's display label; its technical name stays the same.

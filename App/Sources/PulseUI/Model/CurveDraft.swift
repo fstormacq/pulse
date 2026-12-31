@@ -23,6 +23,15 @@ extension FanCurveAggregation {
         case .average: return "Average"
         }
     }
+
+    /// When to pick it, for the assistant's cards.
+    public var explanation: String {
+        switch self {
+        case .hottestGroup: return "The higher of the CPU and GPU averages. One busy core does not rev the fan."
+        case .hottest: return "The single hottest sensor. Reacts first, and to any hot spot."
+        case .average: return "The mean of the CPU and GPU averages. Calmest, but a cool GPU hides a hot CPU."
+        }
+    }
 }
 
 /// The two ends of a shape's ramp.

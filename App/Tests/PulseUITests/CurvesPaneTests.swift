@@ -83,9 +83,10 @@ struct CurvesPaneStoreTests {
         #expect(store.curveEntries.first { $0.spec.name == "balanced-copy" }?.spec.label == "Balanced copy")
         #expect(await store.duplicate(FanCurvePresets.balanced) == "balanced-copy-2")
 
-        let created = await store.createCurve()
-        #expect(created == "custom")
-        #expect(await store.createCurve() == "custom-2")
+        let spec = CurveAssistant(range: FanSpeedRange(minimumRPM: 1000, maximumRPM: 4900)).draft.spec
+        #expect(await store.createCurve(spec, label: "Custom") == "custom")
+        #expect(await store.createCurve(spec, label: "Custom") == "custom-2")
+        #expect(await store.createCurve(spec, label: "  ") == nil, "a curve needs a name")
 
         #expect(await store.rename(curve: "custom", to: "Late night"))
         let renamed = store.curveEntries.first { $0.spec.name == "custom" }

@@ -135,6 +135,16 @@ func main() async {
                          to: output.appendingPathComponent("settings-\(name)-\(scheme == .dark ? "dark" : "light").png"))
         }
     }
+    // The guided creation of a curve, step by step.
+    let assistant = CurveAssistant(range: FanSpeedRange(minimumRPM: 1000, maximumRPM: 4900))
+    assistant.label = "Late night"
+    for step in CurveAssistantStep.allCases {
+        for scheme in [ColorScheme.light, .dark] {
+            await render(CurveAssistantSheet(assistant: assistant, store: normal, hasFanRange: true) { _ in }, scheme: scheme,
+                         to: output.appendingPathComponent("curve-assistant-\(step.rawValue + 1)-\(step.title.lowercased())-\(scheme == .dark ? "dark" : "light").png"))
+        }
+        assistant.next()
+    }
     // Stress test sheet: a finished run over the previous one.
     let stress = StressTestModel.preview(profile: "night", title: "Night",
                                          samples: StressTestModel.simulatedSamples(peakCPU: 84, peakRPM: 2900, rampAt: 22),

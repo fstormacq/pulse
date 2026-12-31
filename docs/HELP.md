@@ -39,6 +39,17 @@ On **Auto**, macOS drives the fans exactly as it would without Pulse.
 
 You can change a preset directly in **Settings › Curves**. It is then marked *Modified*, and **Reset to Default** brings back the original. A preset can't be renamed or deleted. In Terminal, the same actions are `pulse curve set balanced --start 58` and `pulse curve reset balanced`.
 
+## Creating a curve
+
+Click **+** in **Settings › Curves**. Pulse asks four questions, with the curve and its description in view at each step:
+
+1. **Shape**: how the fan speeds up, and at which temperatures the ramp starts and ends.
+2. **Sensors**: the CPU, the GPU, or both.
+3. **Response**: which temperature the curve follows, and how fast the fan may change speed. **Advanced…** gives the exact values.
+4. **Name**: then **Create**, or **Create & Activate** to use it right away.
+
+Nothing is saved before the last step. To start from an existing curve, right-click it and choose **Duplicate**.
+
 ## Reading a curve
 
 Left to right is temperature, bottom to top is fan speed. Below the first handle the fan runs at the curve's floor; above the last one, at its ceiling.
