@@ -18,6 +18,8 @@ struct CurvesSettings: View {
     @State private var renaming: FanCurveSpec?
     @State private var renameText = ""
     @State private var deleting: String?
+    /// The guided creation of a new curve, while its sheet is open.
+    @State private var assistant: CurveAssistant?
     /// The preset about to lose the user's changes.
     @State private var resetting: FanCurveSpec?
     /// Leaving a curve whose edits could not be saved.
@@ -66,6 +68,9 @@ struct CurvesSettings: View {
             Task {
                 if await save(activate: false) { navigation.confirmPending() } else { unsavable = true }
             }
+        }
+        .sheet(item: $assistant) { assistant in
+            CurveAssistantSheet(assistant: assistant, store: store, hasFanRange: fanRange != nil) { navigation.request($0) }
         }
         .alert(pendingTitle, isPresented: $unsavable) {
             Button("Discard Changes", role: .destructive) {
@@ -132,14 +137,10 @@ struct CurvesSettings: View {
             Section("Presets") {
                 ForEach(presets, id: \.spec.name) { row($0) }
             }
-            Section("My Curves") {
-                if userCurves.isEmpty {
-                    Text("Duplicate a preset or click + to start.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .selectionDisabled()
+            if !userCurves.isEmpty {
+                Section("My Curves") {
+                    ForEach(userCurves, id: \.spec.name) { row($0) }
                 }
-                ForEach(userCurves, id: \.spec.name) { row($0) }
             }
             if !invalidNames.isEmpty {
                 Section("Unreadable") {
@@ -155,13 +156,12 @@ struct CurvesSettings: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             HStack(spacing: 2) {
                 Button {
-                    Task {
-                        if let name = await store.createCurve() { navigation.request(name) }
-                    }
+                    assistant = CurveAssistant(range: fanRange ?? FanSpeedRange(minimumRPM: 0, maximumRPM: 100))
                 } label: {
                     Image(systemName: "plus").frame(width: 22, height: 20)
                 }
-                .help("New curve")
+                .help("New curve…")
+                .accessibilityLabel("New curve")
                 Button {
                     deleting = navigation.selectedCurve
                 } label: {

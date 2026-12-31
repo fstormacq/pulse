@@ -39,6 +39,8 @@ public final class SampleService: PulseService, @unchecked Sendable {
     public var daemonVersion = "0.2.4"
     /// How the daemon reports its install; nil like a daemon before 1.3 (classic).
     public var service: DaemonServiceDTO? = DaemonServiceDTO(kind: .app, appBundlePath: "/Applications/Pulse.app")
+    /// Saving a curve fails, as for an account that is not an administrator.
+    public var refusesWrites = false
     /// `restartService` fails.
     public var restartFails = false
     /// `restartService` calls received.
@@ -152,6 +154,7 @@ public final class SampleService: PulseService, @unchecked Sendable {
 
     public func upsert(_ spec: FanCurveSpec, activate: Bool) throws {
         try spec.validate()
+        if refusesWrites { throw PulseClientError("Write requests require root or an admin user.") }
         lock.withLock {
             if let preset = FanCurvePresets.named(spec.name) {
                 editedPresets[spec.name] = spec == preset ? nil : spec

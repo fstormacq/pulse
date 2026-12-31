@@ -127,7 +127,7 @@ Apple silicon chips run hot by design: hot spots idle around 55–65 °C and rea
 
 ### Your own curves
 
-In **Settings › Curves**, change a preset directly (**Reset to Default** brings back the original), or click **+** to make a new curve. Shape it on the chart: drag the ends of the ramp or free points, pick a shape, choose which sensors it watches and how fast the fans may speed up or slow down. A live marker shows the current temperature and the speed the curve would ask for.
+In **Settings › Curves**, change a preset directly (**Reset to Default** brings back the original), or click **+** to build a new curve step by step. Shape it on the chart: drag the ends of the ramp or free points, pick a shape, choose which sensors it watches and how fast the fans may speed up or slow down. A live marker shows the current temperature and the speed the curve would ask for.
 
 <p align="center">
   <picture>
