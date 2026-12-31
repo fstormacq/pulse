@@ -209,6 +209,41 @@ struct ServiceSetupTests {
         #expect(setup.registration == .notRegistered)
     }
 
+    /// Seen with a development build next to the installed Pulse: Uninstall…
+    /// only said "Operation not permitted".
+    @Test func aServiceFromAnotherCopyIsLeftToThatCopy() async {
+        let registrar = FixedRegistrar(.notRegistered)
+        let here = ServiceSetup.AppHome(path: "/Users/me/dev/dist/Pulse.app", exists: { _ in true })
+        let setup = ServiceSetup(registrar: registrar, home: here)
+        setup.observe(daemon: .connected(version: "2.0.0"), service: DaemonServiceDTO(kind: .app, appBundlePath: "/Applications/Pulse.app"))
+        #expect(setup.otherCopyPath == "/Applications/Pulse.app")
+        #expect(setup.status == .running(version: "2.0.0", kind: .app))
+
+        await setup.uninstall()
+        #expect(registrar.log.isEmpty, "macOS would refuse")
+        #expect(setup.error?.contains("/Applications/Pulse.app") == true)
+    }
+
+    @Test func aRefusalSaysWhatToDo() async {
+        struct Refusal: LocalizedError, CustomNSError {
+            static let errorDomain = "SMAppServiceErrorDomain"
+            var errorCode: Int
+            var errorDescription: String? { "Operation not permitted" }
+        }
+        let refused = ServiceRefusal.describe(Refusal(errorCode: 1))
+        #expect(refused.contains("first approved") && refused.contains("Operation not permitted"))
+        #expect(ServiceRefusal.describe(Refusal(errorCode: 22)) == "Operation not permitted", "other errors speak for themselves")
+    }
+
+    @Test func thisCopysServiceIsNotAnotherCopys() {
+        let here = ServiceSetup.AppHome(path: "/Applications/Pulse.app", exists: { _ in true })
+        let setup = ServiceSetup(registrar: FixedRegistrar(.enabled), home: here)
+        setup.observe(daemon: .connected(version: "2.0.0"), service: DaemonServiceDTO(kind: .app, appBundlePath: "/Applications/Pulse.app"))
+        #expect(setup.otherCopyPath == nil)
+        setup.observe(daemon: .connected(version: "1.3.0"), service: DaemonServiceDTO(kind: .app))
+        #expect(setup.otherCopyPath == nil, "an older service does not say where it comes from")
+    }
+
     @Test func restartAndTheCommandGoThroughTheService() async {
         let service = SampleService()
         let setup = ServiceSetup.preview(.enabled, service: service)

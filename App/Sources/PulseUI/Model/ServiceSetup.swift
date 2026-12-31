@@ -16,6 +16,22 @@ public enum ServiceExplainer: String, CaseIterable, Equatable, Sendable {
     case reapprove
 }
 
+/// What to do when macOS refuses to register or unregister Pulse.
+///
+/// macOS records where an app was when it was first registered, and the cdhash
+/// of that build (Pulse has no Team ID to be recognised by). It then accepts
+/// any build at that place, and that exact build anywhere. An updated Pulse at
+/// another place is neither: every call fails with "Operation not permitted",
+/// even once the recorded copy is deleted. Measured on macOS 27.3 with a
+/// throwaway app, and with a development build next to the installed Pulse.
+public enum ServiceRefusal {
+    public static func describe(_ error: Error) -> String {
+        guard (error as NSError).code == Int(EPERM) else { return error.localizedDescription }
+        return "macOS only accepts Pulse from the place where it was first approved. If you moved Pulse or have another copy of it, "
+            + "put it back there and try again. (\(error.localizedDescription))"
+    }
+}
+
 /// The fan control service as the user sees it.
 public enum ServiceStatus: Equatable, Sendable {
     /// No poll yet.
@@ -76,6 +92,9 @@ public final class ServiceSetup {
     public private(set) var registration: ServiceRegistration?
     /// The running service's install, for Settings.
     public private(set) var service: DaemonServiceDTO?
+    /// The other copy of Pulse that installed the running service, while that
+    /// copy exists. This one can't remove or replace it (see `ServiceRefusal`).
+    public private(set) var otherCopyPath: String?
     public private(set) var working = false
     public var error: String?
 
@@ -131,8 +150,9 @@ public final class ServiceSetup {
     }
 
     /// Fixed states for previews, snapshots and tests.
-    public static func preview(_ registration: ServiceRegistration = .enabled, service: (any PulseService)? = nil) -> ServiceSetup {
-        ServiceSetup(registrar: FixedRegistrar(registration), service: service)
+    public static func preview(_ registration: ServiceRegistration = .enabled, service: (any PulseService)? = nil,
+                               home: AppHome? = nil) -> ServiceSetup {
+        ServiceSetup(registrar: FixedRegistrar(registration), service: service, home: home)
     }
 
     // MARK: Polling
@@ -153,6 +173,8 @@ public final class ServiceSetup {
         } else {
             enabledSince = nil
         }
+        let otherCopy = kind == .app ? otherCopy(of: service) : nil
+        if otherCopy != otherCopyPath { otherCopyPath = otherCopy }
         let next = ServiceStatus.derive(registration: registration, daemon: daemon, kind: kind,
                                         enabledFor: enabledSince.map { now.timeIntervalSince($0) },
                                         launchFailed: enabledSince != nil && launchFailed(now: now))
@@ -185,6 +207,12 @@ public final class ServiceSetup {
             working = false
             await onChange?()
         }
+    }
+
+    private func otherCopy(of service: DaemonServiceDTO?) -> String? {
+        guard let home, let registered = service?.appBundlePath,
+              !Self.samePath(registered, home.path), home.exists(registered) else { return nil }
+        return registered
     }
 
     private static func samePath(_ a: String, _ b: String) -> Bool {
@@ -254,7 +282,7 @@ public final class ServiceSetup {
             lastLaunchCheck = nil
             if registration == .requiresApproval { registrar.openLoginItems() }
         case .failure(let failure):
-            error = "macOS did not register the service: \(failure.localizedDescription)"
+            error = "macOS did not register the service: \(ServiceRefusal.describe(failure))"
         }
         working = false
         await onChange?()
@@ -290,6 +318,10 @@ public final class ServiceSetup {
 
     /// Stops and removes the service: macOS takes the fans back. No password.
     public func uninstall() async {
+        if status.isRunning, let otherCopyPath {
+            error = "This service was installed by the copy of Pulse in \(otherCopyPath). Uninstall it from that copy."
+            return
+        }
         working = true
         error = nil
         let registrar = self.registrar
@@ -297,7 +329,7 @@ public final class ServiceSetup {
             try await Task.detached { try await registrar.unregister() }.value
             registration = registrar.status()
         } catch {
-            self.error = "The service was not removed: \(error.localizedDescription)"
+            self.error = "The service was not removed: \(ServiceRefusal.describe(error))"
         }
         working = false
         await onChange?()
