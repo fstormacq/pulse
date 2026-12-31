@@ -511,6 +511,9 @@ public struct FanCurveEngine: Sendable {
         return last.rpm
     }
 
+    /// One temperature for the curve: the hottest selected sensor or, with
+    /// weights, an average in which each sensor group (CPU, GPU, board) counts
+    /// once, whatever its number of sensors.
     public static func aggregate(
         samples: [FanTemperatureSample],
         sensors: [String] = [],
@@ -529,12 +532,19 @@ public struct FanCurveEngine: Sendable {
 
         let positiveWeights = weights.filter { $0.value > 0 }
         if !positiveWeights.isEmpty {
+            let weighted = pool.compactMap { sample in
+                SensorSelector.weight(for: sample.sensor, in: positiveWeights).map { weight in
+                    (group: SensorSelector.group(of: sample.sensor), celsius: sample.celsius, weight: weight)
+                }
+            }
+            // Each sensor's weight is divided by the size of its group: an M4 has
+            // 12 CPU sensors and 4 GPU ones, and a plain average would let the CPU
+            // decide for three quarters.
+            let groupSizes = Dictionary(grouping: weighted, by: \.group).mapValues { Double($0.count) }
             var weightedSum = 0.0
             var totalWeight = 0.0
-            for sample in pool {
-                guard let weight = SensorSelector.weight(for: sample.sensor, in: positiveWeights) else {
-                    continue
-                }
+            for sample in weighted {
+                let weight = sample.weight / groupSizes[sample.group, default: 1]
                 weightedSum += sample.celsius * weight
                 totalWeight += weight
             }

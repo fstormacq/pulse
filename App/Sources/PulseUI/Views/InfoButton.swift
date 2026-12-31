@@ -37,7 +37,7 @@ struct InfoButton: View {
 /// Explanations of the curve settings, in terms of what the fan does.
 enum CurveHelp {
     static let sensors = "Which temperatures drive this curve. CPU and GPU are the chip's hot spots; they react fastest to load. Unchecking everything uses every sensor."
-    static let aggregation = "Hottest: the curve follows the warmest checked sensor, so any hot spot speeds the fan up (safest, Apple's own approach). Average: the mean of the checked sensors, calmer but slower to react to one busy core."
+    static let aggregation = "Hottest: the curve follows the warmest checked sensor, so any hot spot speeds the fan up (safest, Apple's own approach). Average: the mean of each checked group, then of the groups, so CPU and GPU count the same. Calmer, but slower to react to one busy core."
     static let rates = "How fast the fan may change speed, in % of its range per second. Lower values make speed changes gradual and less noticeable; Immediate follows the curve at once. Slowing down more gently than speeding up keeps the fan from pulsing."
     static let idle = "What happens when the curve asks for 0 %. macOS decides: Pulse hands the fan back to macOS after 15 s, which usually keeps it at its quiet minimum. Minimum speed: Pulse holds the lowest speed itself. Stopped: the fan stops completely (experimental, see the warning)."
     static let hysteresis = "Once the fan has sped up, the temperature must drop this much before it slows down again. Prevents the fan from going up and down when the temperature hovers around a step."

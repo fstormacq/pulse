@@ -20,6 +20,8 @@ struct CurvePreviewTests {
         draft.setSensorGroups([.cpu])
         draft.setAggregation(.average)
         #expect(CurvePreview.input(spec: draft.spec, temperatures: readings) == 75)
+        draft.setSensorGroups([.cpu, .gpu])
+        #expect(CurvePreview.input(spec: draft.spec, temperatures: readings) == 62.5, "CPU and GPU count the same")
         draft.setSensorGroups([.enclosure])
         #expect(CurvePreview.input(spec: draft.spec, temperatures: readings) == nil, "no matching sensor")
     }

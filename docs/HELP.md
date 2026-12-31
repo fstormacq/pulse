@@ -60,7 +60,7 @@ The live marker shows the current temperature and the speed the curve asks for. 
 
 **Sensors.** Which temperatures drive the curve. CPU and GPU are the chip's hot spots; they react fastest to load. Unchecking everything uses every sensor.
 
-**Hottest or average.** *Hottest*: the curve follows the warmest checked sensor, so any hot spot speeds the fan up (safest, Apple's own approach). *Average*: the mean of the checked sensors, calmer but slower to react to one busy core.
+**Hottest or average.** *Hottest*: the curve follows the warmest checked sensor, so any hot spot speeds the fan up (safest, Apple's own approach). *Average*: the mean of each checked group, then of the groups, so CPU and GPU count the same, however many sensors each has. Calmer, but slower to react to one busy core.
 
 **Smoothing.** Averages the temperature over this many seconds before reading the curve, so a one-second spike (opening an app) doesn't rev the fan. Longer is quieter but reacts later to sustained load.
 
