@@ -66,7 +66,7 @@ struct AutomationSettings: View {
     @ViewBuilder
     private var statusLine: some View {
         if automation.suspendedForSafety {
-            Label("Paused after the temperature limit was reached. Choose a profile to resume.", systemImage: "exclamationmark.triangle.fill")
+            Label("Paused since the temperature limit was reached. Rules resume with your profile, or when you choose one.", systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
                 .font(.callout)
         } else if let rule = automation.activeRule {

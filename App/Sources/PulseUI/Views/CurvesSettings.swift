@@ -377,6 +377,7 @@ struct CurveDetail: View {
     let delete: () -> Void
     @AppStorage(SettingsKey.fanSpeedUnit) private var unit: FanSpeedUnit = .rpm
     @State private var stressTest: StressTestModel?
+    @State private var presetViewer = PresetViewer()
 
     private var spec: FanCurveSpec { editor?.draft.spec ?? entry.spec }
     private var isActive: Bool { store.activeProfile == entry.spec.name }
@@ -402,7 +403,7 @@ struct CurveDetail: View {
                 Spacer(minLength: 0)
                 saveBar(editor)
             } else {
-                let viewer = CurveEditorModel(spec: spec, range: fanRange ?? FanSpeedRange(minimumRPM: 0, maximumRPM: 100))
+                let viewer = presetViewer.model(for: spec, range: fanRange ?? FanSpeedRange(minimumRPM: 0, maximumRPM: 100))
                 CurveEditor(model: viewer, unit: $unit, hasFanRange: hasFanRange,
                             preview: CurvePreview.make(draft: viewer.draft, temperatures: store.telemetry?.temperatures ?? [], fan: store.fans.first),
                             editable: false, fanRangeNote: FanRangeNote.text(fans: store.fans))
@@ -515,6 +516,20 @@ struct CurveDetail: View {
             Text(title).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
             Text(value)
         }
+    }
+}
+
+/// The model behind a read-only chart, kept across redraws (one per telemetry
+/// poll). Looked up during `body`, so another curve shows in the same frame.
+@MainActor
+final class PresetViewer {
+    private var viewer: CurveEditorModel?
+
+    func model(for spec: FanCurveSpec, range: FanSpeedRange) -> CurveEditorModel {
+        if let viewer, viewer.draft.original == spec, viewer.draft.range == range { return viewer }
+        let model = CurveEditorModel(spec: spec, range: range)
+        viewer = model
+        return model
     }
 }
 

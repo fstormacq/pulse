@@ -33,7 +33,7 @@ jobs:
           echo "::error::main only receives pull requests from dev, not from '$HEAD_REF'. See CONTRIBUTING.md."
           exit 1
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0  # the tags, for the next version
 
@@ -65,9 +65,13 @@ jobs:
           echo "::error::The Version job failed: see its log."
           exit 1
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0  # the tags, for the notes
+
+      - name: Compile
+        # Before the certificate is loaded: compiling runs third-party code.
+        run: scripts/package.sh --compile "$VERSION"
 
       - name: Load the signing certificate
         # The launcher in the app only runs a pulsed signed with this certificate
@@ -88,7 +92,8 @@ jobs:
 
       - name: Package
         run: |
-          make package VERSION="$VERSION"
+          # Assembles and signs what "Compile" built: nothing compiles here.
+          scripts/package.sh --assemble "$VERSION"
           scripts/release-notes.sh "$VERSION" > dist/release/NOTES.md
           {
             echo "## Pulse $VERSION"
@@ -109,7 +114,7 @@ jobs:
 
       - name: Upload the assets
         # Named after dev's head: release.yml finds them from the merge commit.
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-${{ github.event.pull_request.head.sha }}
           path: dist/release/

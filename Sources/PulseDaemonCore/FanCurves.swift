@@ -233,21 +233,18 @@ extension PulseDaemon {
     func upsertFanCurve(_ spec: FanCurveSpec, activate: Bool) throws {
         try spec.validate()
         try queue.sync {
-            // Rewriting the file while it failed to parse would replace the user's
-            // config with defaults.
-            if let configError {
-                throw DaemonError.unsupported("Refusing to rewrite the config while it fails to parse: \(configError)")
-            }
+            try rejectIfConfigUnreadableLocked()
             for fan in capabilities.fans {
                 _ = try spec.resolve(for: fanRangeLocked(fan))
             }
             let entry = FanCurveConfig(spec: spec)
-            if let index = config.fan.curves.firstIndex(where: { $0.name == spec.name }) {
-                config.fan.curves[index] = entry
-            } else {
-                config.fan.curves.append(entry)
+            try saveConfigLocked {
+                if let index = $0.fan.curves.firstIndex(where: { $0.name == spec.name }) {
+                    $0.fan.curves[index] = entry
+                } else {
+                    $0.fan.curves.append(entry)
+                }
             }
-            try config.write(toPath: configPath)
             logger.notice("Saved fan curve \(spec.name, privacy: .public)")
         }
         if activate {
@@ -260,9 +257,7 @@ extension PulseDaemon {
             throw DaemonError.unsupported("'\(name)' is a built-in profile and cannot be deleted.")
         }
         try queue.sync {
-            if let configError {
-                throw DaemonError.unsupported("Refusing to rewrite the config while it fails to parse: \(configError)")
-            }
+            try rejectIfConfigUnreadableLocked()
             guard let index = config.fan.curves.firstIndex(where: { $0.name == name }) else {
                 throw DaemonError.unsupported("Fan curve '\(name)' is not configured.")
             }
@@ -279,10 +274,13 @@ extension PulseDaemon {
                 handedOffFans.removeAll()
                 stoppedFans.removeAll()
                 runtimeFanProfile = nil
-                config.fan.profile = "auto"
             }
-            config.fan.curves.remove(at: index)
-            try config.write(toPath: configPath)
+            // The fans are already back with macOS: drop the curve even if the
+            // write fails, or the next tick would take them again.
+            try applyConfigLocked {
+                if wasActive { $0.fan.profile = "auto" }
+                $0.fan.curves.remove(at: index)
+            }
             logger.notice("Deleted fan curve \(name, privacy: .public)")
         }
     }
@@ -331,7 +329,7 @@ extension PulseDaemon {
                     lastTripReason: lastSafetyTripReason,
                     allowsStoppingFans: config.safety.allow_below_minimum
                 ),
-                lastError: lastError,
+                lastError: lastError ?? batteryError,
                 samplingInterval: config.fan.interval,
                 batterySamplingInterval: config.fan.battery_interval,
                 onBattery: onBattery,

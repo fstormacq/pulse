@@ -20,14 +20,32 @@ struct SafetyAlertsTests {
         // The trip switches the daemon to auto in the same tick.
         #expect(tracker.update(try telemetry(profile: "auto", latched: true)) == .engaged(reason: Self.tripReason, interruptedProfile: "night"))
         #expect(tracker.update(try telemetry(profile: "auto", latched: true)) == nil, "still latched: no repeat")
-        #expect(tracker.update(try telemetry(profile: "auto", latched: false)) == .released(interruptedProfile: "night"))
+        #expect(tracker.update(try telemetry(profile: "auto", latched: false)) == .released(interruptedProfile: "night", comesBack: true))
         #expect(tracker.update(try telemetry(profile: "auto", latched: false)) == nil)
+    }
+
+    @Test func aSecondTripWithinTenMinutesWaitsForTheUser() throws {
+        for (minutes, comesBack) in [(9.0, false), (11.0, true)] {
+            var tracker = SafetyAlertTracker()
+            let start = Date(timeIntervalSince1970: 1_000_000)
+            func poll(_ profile: String, _ latched: Bool, after seconds: Double) throws -> SafetyEvent? {
+                var sample = try telemetry(profile: profile, latched: latched)
+                sample.timestamp = start.addingTimeInterval(seconds)
+                return tracker.update(sample)
+            }
+            _ = try poll("night", false, after: 0)
+            _ = try poll("auto", true, after: 2)
+            #expect(try poll("auto", false, after: 30) == .released(interruptedProfile: "night", comesBack: true))
+            _ = try poll("night", false, after: 90)
+            _ = try poll("auto", true, after: 2 + minutes * 60)
+            #expect(try poll("auto", false, after: 30 + minutes * 60) == .released(interruptedProfile: "night", comesBack: comesBack))
+        }
     }
 
     @Test func noAlertForALatchFoundAtLaunch() throws {
         var tracker = SafetyAlertTracker()
         #expect(tracker.update(try telemetry(profile: "auto", latched: true)) == nil)
-        #expect(tracker.update(try telemetry(profile: "auto", latched: false)) == .released(interruptedProfile: nil))
+        #expect(tracker.update(try telemetry(profile: "auto", latched: false)) == .released(interruptedProfile: nil, comesBack: true))
     }
 
     @Test func automaticIsNotAProfileToResume() throws {
@@ -49,10 +67,13 @@ struct SafetyAlertsTests {
         let unknown = SafetyMessage.make(.engaged(reason: "something new", interruptedProfile: nil), title: title)
         #expect(unknown.body == "Pulse handed the fans back to macOS.")
 
-        let released = SafetyMessage.make(.released(interruptedProfile: "night"), title: title)
+        let released = SafetyMessage.make(.released(interruptedProfile: "night", comesBack: true), title: title)
         #expect(released.resumeProfile == "night")
-        #expect(released.body.contains("Resume Night"))
-        #expect(SafetyMessage.make(.released(interruptedProfile: nil), title: title).resumeProfile == nil)
+        #expect(released.body.contains("Night comes back"))
+        let repeated = SafetyMessage.make(.released(interruptedProfile: "night", comesBack: false), title: title)
+        #expect(repeated.resumeProfile == "night")
+        #expect(repeated.body.contains("resume Night when you're ready"))
+        #expect(SafetyMessage.make(.released(interruptedProfile: nil, comesBack: true), title: title).resumeProfile == nil)
     }
 
     @Test func notifierRespectsTheSetting() {
@@ -64,10 +85,10 @@ struct SafetyAlertsTests {
         defer { defaults.set(saved, forKey: SettingsKey.safetyNotifications) }
 
         defaults.set(false, forKey: SettingsKey.safetyNotifications)
-        store.emitSafetyEvent(.released(interruptedProfile: nil))
+        store.emitSafetyEvent(.released(interruptedProfile: nil, comesBack: true))
         #expect(sink.messages.isEmpty)
         defaults.set(true, forKey: SettingsKey.safetyNotifications)
-        store.emitSafetyEvent(.released(interruptedProfile: nil))
+        store.emitSafetyEvent(.released(interruptedProfile: nil, comesBack: true))
         #expect(sink.messages.count == 1)
         _ = notifier
     }

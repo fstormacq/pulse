@@ -79,7 +79,8 @@ struct StressCommand: ParsableCommand {
 
         let plan = StressPlan(loadSeconds: load, coolSeconds: cool, settleSeconds: settle, load: cpuOnly ? .cpu : .cpuAndGPU)
         let runner = StressRunner(telemetry: { try client.getTelemetry() }, activate: { try client.setFanProfile($0) },
-                                  activateUnderTest: { try client.setFanProfile($0, temporary: true) })
+                                  activateUnderTest: { try client.setFanProfile($0, temporary: true) },
+                                  restore: { try client.endTemporaryProfile(restoring: $0) })
         // Ctrl-C stops the run; the runner then stops the load and restores the profile.
         signal(SIGINT, SIG_IGN)
         let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
@@ -96,11 +97,13 @@ struct StressCommand: ParsableCommand {
         if !json {
             let kind = cpuOnly ? "CPU" : "CPU + GPU"
             print("Stress test: \(profiles.joined(separator: ", ")) · \(kind) load \(load) s, then \(cool) s cool-down")
-            print("Starting CPU \(StressSample.hottestCPU(initial).map(celsius) ?? "—"). Ctrl-C stops and restores \(initial.profile).")
+            print("Starting CPU \(StressSample.hottestCPU(initial).map(celsius) ?? "—"). Ctrl-C stops and restores: \(initial.chosenProfileLabel).")
         }
         var midLine = false
+        var restoreFailure: String?
         let results = try withDaemon {
             try runner.run(profiles: profiles, plan: plan) { event in
+                if case .restoreFailed(_, let reason) = event { restoreFailure = reason }
                 guard !json else { return }
                 switch event {
                 case .settling(_, let cpu, let target, let elapsed):
@@ -116,7 +119,7 @@ struct StressCommand: ParsableCommand {
                 case .profileChanged(let profile, let active):
                     print("\n  Stopped: the profile changed to \(active) during the run, so these readings no longer measure \(profile).")
                     print("  Something else switched it (the app, an automation rule, another \(ProductIdentity.cliName) profile).")
-                case .finished, .restored:
+                case .finished, .restored, .restoreFailed:
                     break
                 }
             }
@@ -126,6 +129,9 @@ struct StressCommand: ParsableCommand {
             try StressResult.csv(results).write(toFile: csv, atomically: true, encoding: .utf8)
         }
         if json {
+            if let restoreFailure {
+                FileHandle.standardError.write(Data("Not restored: \(initial.chosenProfileLabel). \(restoreFailure)\n".utf8))
+            }
             print(try CLIJSON.encodeString(results.map {
                 Report(profile: $0.profile, completed: $0.completed, profileChange: $0.profileChange, plan: $0.plan,
                        summary: $0.summary, samples: $0.samples)
@@ -135,7 +141,8 @@ struct StressCommand: ParsableCommand {
         if !results.isEmpty {
             print("\n" + Self.table(results), terminator: "")
         }
-        print("\nProfile \(initial.profile) restored.\(csv.map { " Samples: \($0)" } ?? "")")
+        print("\n" + (restoreFailure.map { "Not restored: \(initial.chosenProfileLabel). \($0)" } ?? "Restored: \(initial.chosenProfileLabel).")
+              + "\(csv.map { " Samples: \($0)" } ?? "")")
     }
 
     static func line(_ s: StressSample) -> String {

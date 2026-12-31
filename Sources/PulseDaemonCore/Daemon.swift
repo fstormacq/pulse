@@ -86,7 +86,13 @@ public final class PulseDaemon: @unchecked Sendable {
     var consecutiveFanPolicyFailures = 0
     /// When the battery policy last ran (`daemonStatus`).
     var lastEvaluation: Date?
+    /// Fans and config; cleared when a fan policy runs again or the user makes
+    /// a choice. The battery policy, which runs on its own timer, never touches it.
     var lastError: String?
+    /// What `lastError` says while a fan refuses to go back to macOS.
+    var pendingRestoreError: String?
+    /// The last battery evaluation's error, cleared by the next good one.
+    var batteryError: String?
     /// Set when the on-disk config fails to parse. The daemon keeps running on
     /// defaults, so without this the failure was invisible — `service status` showed
     /// `last error: -` while silently ignoring the user's config (issue #9).
@@ -180,19 +186,35 @@ public final class PulseDaemon: @unchecked Sendable {
         startUpdateCheck()
     }
 
-    /// Daily update check (opt-out via `[update] check = false`). First check is
-    /// delayed so it never competes with startup; the result is cached for the CLI
-    /// to surface. Network and parse failures are silent — this must never affect
-    /// the daemon's real job.
+    /// Daily update check (opt-out via `[update] check = false`, read each time so
+    /// a reload applies). First check is delayed so it never competes with startup;
+    /// the result is cached for the CLI to surface. Failures are silent (this must
+    /// never affect the daemon's real job) and retried after an hour: at boot the
+    /// network is often not up yet.
     private func startUpdateCheck() {
-        guard config.update.check else { return }
         let source = DispatchSource.makeTimerSource(queue: queue)
-        source.schedule(deadline: .now() + .seconds(10), repeating: .seconds(24 * 60 * 60))
+        source.schedule(deadline: .now() + .seconds(10))
         source.setEventHandler { [weak self] in
-            self?.performUpdateCheck()
+            guard let self else { return }
+            self.scheduleUpdateCheckLocked(after: Self.updateCheckSeconds)
+            if self.config.update.check { self.performUpdateCheck() }
         }
         source.resume()
         queue.sync { updateTimer = source }
+    }
+
+    static let updateCheckSeconds = 24 * 60 * 60
+    static let updateRetrySeconds = 60 * 60
+
+    private func scheduleUpdateCheckLocked(after seconds: Int) {
+        updateTimer?.schedule(deadline: .now() + .seconds(seconds), leeway: .seconds(60))
+    }
+
+    /// The release's tag in GitHub's answer; nil for anything but a success.
+    static func releaseTag(data: Data?, response: URLResponse?) -> String? {
+        guard (response as? HTTPURLResponse)?.statusCode == 200, let data,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return json["tag_name"] as? String
     }
 
     private func performUpdateCheck() {
@@ -200,14 +222,11 @@ public final class PulseDaemon: @unchecked Sendable {
         var request = URLRequest(url: url, timeoutInterval: 15)
         request.setValue("\(ProductIdentity.cliName)/\(PulseProtocolInfo.version)", forHTTPHeaderField: "User-Agent")
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        let task = URLSession.shared.dataTask(with: request) { [weak self] data, _, _ in
-            guard
-                let self,
-                let data,
-                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                let tag = json["tag_name"] as? String
-            else { return }
+        let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+            guard let self else { return }
+            let tag = Self.releaseTag(data: data, response: response)
             self.queue.async {
+                guard let tag else { return self.scheduleUpdateCheckLocked(after: Self.updateRetrySeconds) }
                 self.latestKnownVersion = tag
                 if PulseProtocolInfo.isVersion(tag, newerThan: PulseProtocolInfo.version) {
                     logger.notice("Update available: \(tag, privacy: .public) (running \(PulseProtocolInfo.version, privacy: .public))")
@@ -232,7 +251,7 @@ public final class PulseDaemon: @unchecked Sendable {
                 lastEvaluation: lastEvaluation,
                 // A config parse failure is more actionable than a transient runtime
                 // error and persists until the user fixes the file, so it wins.
-                lastError: configError ?? lastError,
+                lastError: configError ?? lastError ?? batteryError,
                 service: service
             )
         }
@@ -264,6 +283,7 @@ public final class PulseDaemon: @unchecked Sendable {
             if wasForcing, !config.battery.force_discharge, readAdapterEnabledLocked() == false {
                 try? applyAdapterLocked(true)
             }
+            handFansBackIfUnusedLocked()
             evaluateBatteryLocked()
         }
     }

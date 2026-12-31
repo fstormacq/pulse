@@ -1,4 +1,5 @@
 import Foundation
+import PolicyEngine
 import PulseProtocol
 @preconcurrency import UserNotifications
 
@@ -8,7 +9,9 @@ public enum SafetyEvent: Equatable, Sendable {
     /// profile to automatic. `interruptedProfile` was active just before.
     case engaged(reason: String?, interruptedProfile: String?)
     /// Temperatures are back under the limit; fans stay under macOS control.
-    case released(interruptedProfile: String?)
+    /// `comesBack`: the daemon resumes the profile once the Mac has stayed cool
+    /// for a minute; after repeated trips it waits for the user.
+    case released(interruptedProfile: String?, comesBack: Bool)
 }
 
 /// Turns successive daemon telemetry into safety events: one per transition,
@@ -19,6 +22,8 @@ public struct SafetyAlertTracker: Sendable {
     /// the daemon to "auto" in the same tick).
     private var lastProfile: String?
     private var interrupted: String?
+    /// The last two trips seen, to tell a repeated one as the daemon does.
+    private var trips: [Date] = []
 
     public init() {}
 
@@ -32,11 +37,14 @@ public struct SafetyAlertTracker: Sendable {
         }
         switch (latched, now) {
         case (false?, true):
+            trips = trips.suffix(1) + [telemetry.timestamp]
             interrupted = lastProfile.flatMap { ["auto", "manual"].contains($0) ? nil : $0 }
             return .engaged(reason: telemetry.safety.lastTripReason, interruptedProfile: interrupted)
         case (true?, false):
             defer { interrupted = nil }
-            return .released(interruptedProfile: interrupted)
+            let repeated = trips.count == 2
+                && trips[1].timeIntervalSince(trips[0]) < FanSafetyGuard.repeatedTripWindowSeconds
+            return .released(interruptedProfile: interrupted, comesBack: !repeated)
         default:
             return nil
         }
@@ -70,12 +78,14 @@ public struct SafetyMessage: Equatable, Sendable {
                 + "Pulse handed the fans back to macOS."
             if let profile { body += " \(profileTitle(profile)) is paused." }
             return SafetyMessage(title: "Temperature limit reached", body: body, resumeProfile: nil)
-        case .released(let profile):
+        case .released(let profile, let comesBack):
             guard let profile else {
                 return SafetyMessage(title: "Temperatures back to normal", body: "macOS keeps controlling the fans.", resumeProfile: nil)
             }
             return SafetyMessage(title: "Temperatures back to normal",
-                                 body: "macOS is still controlling the fans. Resume \(profileTitle(profile)) when you're ready.",
+                                 body: "macOS is still controlling the fans. " + (comesBack
+                                     ? "\(profileTitle(profile)) comes back once the Mac has stayed cool for a minute."
+                                     : "The limit was reached twice in 10 minutes: resume \(profileTitle(profile)) when you're ready."),
                                  resumeProfile: profile)
         }
     }

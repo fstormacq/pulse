@@ -359,7 +359,10 @@ enum FanWriteTest {
         if telemetry.safety.latched {
             return Result(fans: [], restoredProfile: nil, error: "safety guard latched; test skipped")
         }
-        let previous = telemetry.profile == "manual" ? "auto" : telemetry.profile
+        // The daemon knows what the test replaces; the name is for older ones,
+        // which cannot go back to a manual speed.
+        let previous = telemetry.chosenProfile == "manual" ? "auto" : telemetry.chosenProfile
+        let label = telemetry.chosenProfileLabel
         let targets: [(Int, Double)] = telemetry.fans.compactMap { fan in
             guard let minimum = fan.minimumRPM, let maximum = fan.maximumRPM, maximum > minimum else { return nil }
             return (fan.index, (FanSpeedRange(minimumRPM: minimum, maximumRPM: maximum).rpm(forFraction: fraction)).rounded())
@@ -372,8 +375,12 @@ enum FanWriteTest {
         signal(SIGINT, SIG_IGN)
         let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
         interrupt.setEventHandler {
-            try? client.setFanProfile(previous)
-            fputs("\nInterrupted: restored profile \(previous).\n", stderr)
+            do {
+                try client.endTemporaryProfile(restoring: previous)
+                fputs("\nInterrupted: \(label) restored.\n", stderr)
+            } catch {
+                fputs("\nInterrupted: could not restore \(label): \(error)\n", stderr)
+            }
             exit(130)
         }
         interrupt.resume()
@@ -387,7 +394,7 @@ enum FanWriteTest {
         do {
             for (index, target) in targets {
                 log("Fan \(index): asking \(Int(target)) RPM…")
-                try client.setFanManual(index: index, rpm: target, force: false)
+                try client.setFanManual(index: index, rpm: target, force: false, temporary: true)
             }
             let start = Date()
             while Date().timeIntervalSince(start) < timeout, results.contains(where: { $0.secondsToSettle == nil }) {
@@ -408,11 +415,11 @@ enum FanWriteTest {
 
         var restored: String?
         do {
-            try client.setFanProfile(previous)
-            restored = previous
-            log("Restored profile \(previous).")
+            try client.endTemporaryProfile(restoring: previous)
+            restored = label
+            log("Restored: \(label).")
         } catch {
-            failure = (failure.map { $0 + "; " } ?? "") + "could not restore \(previous): \(error) — run `\(ProductIdentity.cliName) profile \(previous)`"
+            failure = (failure.map { $0 + "; " } ?? "") + "could not restore \(label): \(error) — run `\(ProductIdentity.cliName) profile \(previous)`"
         }
         return Result(fans: results, restoredProfile: restored, error: failure)
     }

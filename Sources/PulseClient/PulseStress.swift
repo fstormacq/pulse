@@ -340,23 +340,27 @@ public final class StressRunner: @unchecked Sendable {
         case profileChanged(profile: String, to: String)
         case finished(StressResult)
         case restored(profile: String)
+        /// The original did not come back; `reason` says why.
+        case restoreFailed(profile: String, reason: String)
     }
 
     private let telemetry: @Sendable () throws -> TelemetryDTO
-    private let activate: @Sendable (String) throws -> Void
     private let activateUnderTest: @Sendable (String) throws -> Void
+    private let restore: @Sendable (String) throws -> Void
     private let makeLoad: @Sendable (StressLoadKind) -> any StressLoad
     private let cancelled = OSAllocatedUnfairLock(initialState: false)
 
     /// `activateUnderTest` switches to a profile under test, marked temporary
     /// so the daemon puts the original back if this process dies mid-run;
-    /// `activate` by default.
+    /// `activate` by default. `restore` ends the test: the daemon puts back what
+    /// the first profile under test replaced; also `activate` by default.
     public init(telemetry: @escaping @Sendable () throws -> TelemetryDTO, activate: @escaping @Sendable (String) throws -> Void,
                 activateUnderTest: (@Sendable (String) throws -> Void)? = nil,
+                restore: (@Sendable (String) throws -> Void)? = nil,
                 load: @escaping @Sendable (StressLoadKind) -> any StressLoad = { StressHeatLoad(kind: $0) }) {
         self.telemetry = telemetry
-        self.activate = activate
         self.activateUnderTest = activateUnderTest ?? activate
+        self.restore = restore ?? activate
         self.makeLoad = load
     }
 
@@ -368,12 +372,17 @@ public final class StressRunner: @unchecked Sendable {
     @discardableResult
     public func run(profiles: [String], plan: StressPlan, onEvent: (Event) -> Void = { _ in }) throws -> [StressResult] {
         let initial = try telemetry()
-        let original = initial.profile
+        let original = initial.chosenProfile
         let baseline = StressSample.hottestCPU(initial)
         let load = makeLoad(plan.load)
         defer {
             load.stop()
-            if (try? activate(original)) != nil { onEvent(.restored(profile: original)) }
+            do {
+                try restore(original)
+                onEvent(.restored(profile: original))
+            } catch {
+                onEvent(.restoreFailed(profile: original, reason: (error as? PulseClientError)?.localizedDescription ?? String(describing: error)))
+            }
         }
         var results: [StressResult] = []
         var takenOver = false

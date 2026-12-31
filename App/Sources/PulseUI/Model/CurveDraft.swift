@@ -16,7 +16,7 @@ public enum SensorGroup: String, CaseIterable, Identifiable, Sendable {
 public enum SensorAggregation: String, CaseIterable, Identifiable, Sendable {
     /// The hottest sensor (smctl's default, and every preset's).
     case hottest
-    /// The average of the selected sensors.
+    /// The average of the selected groups, each counting the same.
     case average
 
     public var id: String { rawValue }

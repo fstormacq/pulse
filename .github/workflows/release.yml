@@ -22,7 +22,7 @@ jobs:
     name: Release
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0  # the tags, for the next version
 
@@ -94,7 +94,7 @@ jobs:
 
       - name: Check out the tap
         if: steps.version.outputs.version != ''
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: fstormacq/homebrew-tap
           token: ${{ secrets.TAP_TOKEN }}

@@ -60,7 +60,7 @@ The live marker shows the current temperature and the speed the curve asks for. 
 
 **Sensors.** Which temperatures drive the curve. CPU and GPU are the chip's hot spots; they react fastest to load. Unchecking everything uses every sensor.
 
-**Hottest or average.** *Hottest*: the curve follows the warmest checked sensor, so any hot spot speeds the fan up (safest, Apple's own approach). *Average*: the mean of the checked sensors, calmer but slower to react to one busy core.
+**Hottest or average.** *Hottest*: the curve follows the warmest checked sensor, so any hot spot speeds the fan up (safest, Apple's own approach). *Average*: the mean of each checked group, then of the groups, so CPU and GPU count the same, however many sensors each has. Calmer, but slower to react to one busy core.
 
 **Smoothing.** Averages the temperature over this many seconds before reading the curve, so a one-second spike (opening an app) doesn't rev the fan. Longer is quieter but reacts later to sustained load.
 
@@ -110,7 +110,7 @@ When no rule applies, Pulse goes back to the profile you chose. Picking a profil
 
 A safety guard watches every sensor while Pulse drives the fans. If one stays above **100 °C** (**110 °C** for the chip's hot spots), or if no sensor can be read, it hands the fans back to macOS at once. It cannot be turned off.
 
-Pulse notifies you and keeps your profile aside. Once every sensor has stayed 5 °C below its limit for a minute (95 °C, 105 °C for hot spots), a curve profile comes back on its own. Manual fan speeds (`pulse fan set`) do not: the Mac stays on Auto until you set them again. If the guard trips again within 10 minutes, the cooling cannot keep up with this load: the Mac stays on Auto until you pick a profile again. Check the Mac's vents and the curve. Automatic rules wait for that choice too.
+Pulse notifies you and keeps your profile aside. Once every sensor has stayed 5 °C below its limit for a minute (95 °C, 105 °C for hot spots), a curve profile comes back on its own. Manual fan speeds (`pulse fan set`) do not: the Mac stays on Auto until you set them again. If the guard trips again within 10 minutes, the cooling cannot keep up with this load: the Mac stays on Auto until you pick a profile again. Check the Mac's vents and the curve. Automatic rules wait until a profile runs again.
 
 ## Updates
 
@@ -144,4 +144,4 @@ If you move Pulse.app to another folder, Pulse moves its service along the next 
 $ pulse doctor
 ```
 
-It lists the Mac, its fans and sensors, and the service's state. `pulse doctor --test-fans` also checks that each fan obeys, then restores your profile.
+It lists the Mac, its fans and sensors, and the service's state. `pulse doctor --test-fans` also checks that each fan obeys, then puts back your profile or the speed you had set.

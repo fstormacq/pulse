@@ -49,7 +49,8 @@ final class XPCService: NSObject, PulseDaemonXPCProtocol {
     func setFanManual(_ requestData: Data, withReply reply: @escaping (Data?, String?) -> Void) {
         doWrite(reply) {
             let request = try PulseXPCCoding.decode(SetFanManualRequestDTO.self, from: requestData)
-            try daemon.setFanManual(index: request.index, rpm: request.rpm, force: request.force)
+            try daemon.setFanManual(index: request.index, rpm: request.rpm, force: request.force,
+                                    temporaryFor: request.temporary == true ? owner : nil)
         }
     }
 
@@ -63,7 +64,11 @@ final class XPCService: NSObject, PulseDaemonXPCProtocol {
     func setFanProfile(_ requestData: Data, withReply reply: @escaping (Data?, String?) -> Void) {
         doWrite(reply) {
             let request = try PulseXPCCoding.decode(SetFanProfileRequestDTO.self, from: requestData)
-            try daemon.setFanProfile(request.name, temporaryFor: request.temporary == true ? owner : nil)
+            if request.endsTemporary == true {
+                try daemon.endTemporaryProfile(owner: owner, fallback: request.name)
+            } else {
+                try daemon.setFanProfile(request.name, temporaryFor: request.temporary == true ? owner : nil)
+            }
         }
     }
 

@@ -42,11 +42,17 @@ public final class AutomationController {
         self.hasBattery = Self.readOnBattery() != nil && Self.hasInternalBattery()
         if observeSystem { startObserving() }
         store.observeSafety { [weak self] event in
-            guard let self, case .engaged = event else { return }
-            self.engine.safetyTripped()
-            self.suspendedForSafety = true
-            self.activeRule = nil
+            guard let self else { return }
+            switch event {
+            case .engaged:
+                self.engine.safetyTripped()
+                self.suspendedForSafety = true
+                self.activeRule = nil
+            case .released(_, let comesBack):
+                if !comesBack { self.engine.nextProfileIsAChoice() }
+            }
         }
+        store.onProfileChosen = { [weak self] in self?.engine.nextProfileIsAChoice() }
         store.onRefresh = { [weak self] in self?.tick() }
     }
 
@@ -86,7 +92,7 @@ public final class AutomationController {
         if activeRule != engine.activeRule { activeRule = engine.activeRule }
         if suspendedForSafety != engine.suspendedForSafety { suspendedForSafety = engine.suspendedForSafety }
         if let wanted {
-            Task { await store.activate(wanted) }
+            Task { await store.activate(wanted, byRule: true) }
         }
     }
 

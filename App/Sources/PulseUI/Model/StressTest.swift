@@ -104,7 +104,8 @@ public final class StressTestModel {
         activePlan = plan
         state = .running(.load)
         let runner = StressRunner(telemetry: { try service.telemetry() }, activate: { try service.activate(profile: $0) },
-                                  activateUnderTest: { try service.activateForStressTest(profile: $0) })
+                                  activateUnderTest: { try service.activateForStressTest(profile: $0) },
+                                  restore: { try service.endStressTest(restoring: $0) })
         self.runner = runner
         store?.stressTestDidStart(self)
         let profile = self.profile
@@ -146,6 +147,8 @@ public final class StressTestModel {
             if result.profileChange == nil { StressHistory.shared.record(result) }
         case .restored:
             break
+        case .restoreFailed(_, let reason):
+            store?.actionError = reason
         }
     }
 

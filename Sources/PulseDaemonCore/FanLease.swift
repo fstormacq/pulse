@@ -17,10 +17,15 @@ import PulseProtocol
 // reboot) starts paused until the app reconnects. The CLI never takes a
 // lease: without the app, `follow_app` stays false and nothing changes.
 
-/// A stress test's profile under test: who switched to it, and what it replaced.
+/// What a test (stress test, `doctor --test-fans`) replaced, and who runs it.
 struct TemporaryProfile: Equatable {
     var owner: UUID
+    /// The saved profile.
     var previous: String
+    /// That profile was waiting for the app: macOS ran the fans.
+    var paused = false
+    /// The speeds held by hand instead of that profile; empty without any.
+    var manualTargets: [Int: Double] = [:]
 }
 
 private let logger = Logger(subsystem: ProductIdentity.logSubsystem, category: "lease")
@@ -94,8 +99,7 @@ extension PulseDaemon {
             try restoreFansAutoLocked(indices: indices, clearPolicy: true)
         } catch {
             // Retried at every tick until it succeeds (evaluateFanSubsystemLocked).
-            pendingFanRestores.formUnion(indices)
-            lastError = String(describing: error)
+            retryHandBackLocked(indices, after: error)
             logger.error("Handing the fans back failed: \(String(describing: error), privacy: .public)")
         }
         manualFanTargets.removeAll()
@@ -120,19 +124,40 @@ extension PulseDaemon {
 
     // MARK: Stress test profile
 
-    /// Called when a profile is saved. A temporary one (a stress test's profile
-    /// under test) remembers the profile it replaced, in memory and in the config
-    /// (`restore_profile`); a second temporary switch by the same run keeps the
-    /// first one. Any other choice is final and forgets it.
-    func noteTemporaryProfileLocked(owner: UUID?, replaced: String) {
-        if let owner {
-            let original = temporaryProfile?.previous ?? replaced
-            temporaryProfile = TemporaryProfile(owner: owner, previous: original)
-            config.fan.restore_profile = original
-        } else {
-            temporaryProfile = nil
-            config.fan.restore_profile = nil
+    /// What a profile switch replaces, when it is temporary (a stress test's
+    /// profile under test): remembered in memory and in the config
+    /// (`restore_profile`). A second temporary switch by the same run keeps the
+    /// first one. Any other choice is final: nil forgets it.
+    func temporaryProfileLocked(owner: UUID?) -> TemporaryProfile? {
+        guard let owner else { return nil }
+        var temporary = temporaryProfile ?? TemporaryProfile(
+            owner: owner, previous: config.fan.profile, paused: curvesPausedForLeaseLocked,
+            manualTargets: runtimeFanProfile == "manual" ? manualFanTargets : [:]
+        )
+        temporary.owner = owner
+        return temporary
+    }
+
+    /// The test is over: puts back what it replaced (the saved profile, still
+    /// paused if it was, or the speeds held by hand). `fallback` is activated
+    /// when nothing is on record, because another choice was made meanwhile.
+    func endTemporaryProfile(owner: UUID, fallback: String) throws {
+        let restored = try queue.sync { () -> Bool in
+            guard temporaryProfile?.owner == owner else { return false }
+            let waitsForCooling = safetyHoldsFansLocked
+            restoreReplacedProfileLocked(owner: owner)
+            if waitsForCooling {
+                throw DaemonError.unsupported("The safety guard holds the fans: "
+                    + (safetyRestoresProfile ? "the profile comes back once the Mac stays cool." : "macOS keeps them until you choose a profile."))
+            }
+            return true
         }
+        if !restored { try setFanProfile(fallback) }
+    }
+
+    /// Latched, or waiting for the Mac to stay cool.
+    private var safetyHoldsFansLocked: Bool {
+        safetyGuard.isLatched || safetyRestoreQuietSince != nil
     }
 
     /// The connection that switched to a stress test's profile went away
@@ -144,12 +169,15 @@ extension PulseDaemon {
         // The safety guard holds the fans (latched, or waiting for the Mac to stay
         // cool): re-applying a curve now would trip it again. `restore_profile`
         // already holds the original; the safety restore brings it back.
-        if safetyGuard.isLatched || safetyRestoreQuietSince != nil {
+        if safetyHoldsFansLocked {
             logger.notice("The stress test's connection ended during a safety trip: profile \(temporaryProfile.previous, privacy: .public) comes back once the Mac is cool")
             return
         }
         logger.notice("The stress test's connection ended: profile \(temporaryProfile.previous, privacy: .public) restored")
-        applyRestoredProfileLocked(temporaryProfile.previous)
+        // An app that opened during the test takes the paused curve over.
+        applyRestoredProfileLocked(temporaryProfile.previous,
+                                   paused: temporaryProfile.paused && config.fan.follow_app && fanLeaseHolders.isEmpty,
+                                   manualTargets: temporaryProfile.manualTargets)
     }
 
     /// At start: a stress test's profile is still saved because the daemon
@@ -161,36 +189,43 @@ extension PulseDaemon {
     }
 
     /// `evaluate` is false at start: the daemon runs nothing before `start()`.
-    func applyRestoredProfileLocked(_ previous: String, evaluate: Bool = true) {
+    func applyRestoredProfileLocked(_ previous: String, paused: Bool = false, manualTargets: [Int: Double] = [:], evaluate: Bool = true) {
         // The replaced profile may have been deleted meanwhile.
         let profile = previous == "auto" || (try? fanCurveSpecLocked(named: previous)) != nil
             || previous == "quiet" || previous == "full" ? previous : "auto"
-        let paused = runtimeFanProfile == "auto"
-        if profile == "auto", evaluate {  // at start, the startup reconcile does it
-            try? restoreFansAutoLocked(indices: capabilities.fans.map(\.index))
+        let paused = paused || runtimeFanProfile == "auto"
+        if evaluate {  // at start, the startup reconcile does it
+            let toSystem = capabilities.fans.map(\.index).filter { manualTargets[$0] == nil }
+            if paused || profile == "auto" || !manualTargets.isEmpty { handBackLocked(toSystem) }
         }
-        manualFanTargets.removeAll()
+        manualFanTargets = paused ? [:] : manualTargets
         fanCurveEngines.removeAll()
         lastCurveEvaluations.removeAll()
-        runtimeFanProfile = paused ? "auto" : nil
-        config.fan.profile = profile
-        config.fan.restore_profile = nil
-        if configError == nil {
-            do {
-                try config.write(toPath: configPath)
-            } catch {
-                lastError = String(describing: error)
+        runtimeFanProfile = paused ? "auto" : manualTargets.isEmpty ? nil : "manual"
+        do {
+            try applyConfigLocked {
+                $0.fan.profile = profile
+                $0.fan.restore_profile = nil
             }
+        } catch {
+            lastError = String(describing: error)
         }
         if evaluate { evaluateFanSubsystemLocked() }
     }
 
+    /// Hands fans back to macOS; a fan that refuses is retried at every tick.
+    private func handBackLocked(_ indices: [Int]) {
+        for index in indices {
+            do {
+                try restoreFansAutoLocked(indices: [index])
+            } catch {
+                retryHandBackLocked([index], after: error)
+            }
+        }
+    }
+
     private func setFollowsAppLocked(_ follows: Bool) throws {
         guard config.fan.follow_app != follows else { return }
-        config.fan.follow_app = follows
-        // Rewriting a file that failed to parse would replace it with defaults:
-        // keep the choice in memory only until the user fixes it.
-        guard configError == nil else { return }
-        try config.write(toPath: configPath)
+        try applyConfigLocked { $0.fan.follow_app = follows }
     }
 }

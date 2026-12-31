@@ -115,7 +115,7 @@ Every method takes and returns JSON-encoded `Data` (`PulseXPCCoding`), so adding
 | `Fans.swift` | The fan side: manual targets, auto, profiles, the 1 Hz tick, the safety guard, the reconciliation at start, and the fan status. |
 | `FanCurves.swift` | The fan curve runtime: compiling shapes, running the active curve at each read, the write dead band, handing fans back to macOS at 0 %, curve management and telemetry. |
 | `Sampling.swift` | The configurable sensor interval (1–5 s, slower on battery, every second near the safety ceiling), and the shared sample: the one read every client is served (see below). |
-| `FanLease.swift` | The app's fan lease: curves pause (fans back to macOS, saved profile kept) when the last app holding a lease disconnects, and at start until the app reconnects, when `[fan] follow_app` is set (`pulse config follow-app`). Also puts back the profile a stress test replaced when its connection ends or at start (`[fan] restore_profile`). |
+| `FanLease.swift` | The app's fan lease: curves pause (fans back to macOS, saved profile kept) when the last app holding a lease disconnects, and at start until the app reconnects, when `[fan] follow_app` is set (`pulse config follow-app`). Also puts back what a stress test or `doctor --test-fans` replaced (the profile, still paused if it was, or speeds set by hand) when the test or its connection ends, and the profile at start (`[fan] restore_profile`). |
 | `AppService.swift` | The app's service: removes the classic install when it starts (`ClassicInstallMigration`), restarts on request after an app update (`restartService`), links `/usr/local/bin/pulse` to the app's CLI (`installCommandLineTool`). |
 | `XPCService.swift` | `XPCService`, which implements every method of `PulseDaemonXPCProtocol`, write authorization, and the listener delegate that owns what a connection holds. |
 | `CodeSignPolicy.swift` | Client authorization: same Team ID for Developer ID builds; without a Team ID (Pulse's case, self-signed or ad hoc), writes are allowed to root and administrator accounts. |
@@ -205,15 +205,17 @@ Two installs exist, with their own launchd labels and mach services, so they nev
 | Label and mach service | `com.stormacq.pulse.service` | `com.stormacq.pulse.daemon` |
 | Runs | `Contents/MacOS/pulse-launcher`, which checks and `execv`s a copy of `Contents/Helpers/pulsed` in `/Library/PrivilegedHelperTools/com.stormacq.pulse.service/` | `/Library/PrivilegedHelperTools/com.stormacq.pulse.daemon` |
 | Updated by | the app: it asks the service to restart (`restartService`), launchd starts the launcher again, which runs the new `pulsed`. No password, no new approval. | the CLI (`DaemonAutoUpdate`, through `sudo`) |
-| Removed by | **Settings › Service › Uninstall…** (`unregister`, no password), or trashing the app | `sudo pulse service uninstall` |
+| Removed by | **Settings › Service › Uninstall…** (`unregister`, no password) in the copy of Pulse that installed it, or trashing the app | `sudo pulse service uninstall` |
 
 Clients connect to the app's service when launchd has it loaded, otherwise to the classic one (`DaemonEndpoint`). Only one runs at a time: the app's service, when it starts as root and before it touches the SMC, boots the classic job out (which hands the fans back on SIGTERM) and deletes its files, keeping `/etc/pulse`; `pulse service install` refuses while the app's service is loaded. An app that finds a classic daemon offers to move it (one approval).
+
+macOS also records where Pulse was when it was first registered, with the cdhash of that build. It then accepts any build at that place, and that exact build anywhere else. An updated Pulse at another place gets "Operation not permitted" for the service and for *Open at login*. Deleting the first copy is not enough at once, because macOS only drops its record when it cleans its list. On macOS 27.3 this was seen about a minute after a restart, and the service could then be installed from the other place. `ServiceRefusal` tells the user what to do.
 
 macOS pins the launcher's cdhash: if it changes, the service stops with `spawn failed` (exit 78, "needs LWCR update") while `SMAppService` still says enabled. The app shows that as *not responding* and offers to approve it again (unregister, then register). That is why the launcher is committed and never rebuilt by accident. Signing is in [CONTRIBUTING.md](../CONTRIBUTING.md#signing).
 
 ## Configuration
 
-`/etc/pulse/config.toml` is read by the daemon at start and on `reloadConfig`, and written by it after each change, atomically (write to a temporary file, then rename). If the file fails to parse, the daemon keeps running on the last valid config and refuses to overwrite the file. The TOML mapping is in `Config.swift` (`DaemonConfig`, `FanConfig`, `FanCurveConfig`, `FanShapeConfig`). A round-trip test covers the serializer.
+`/etc/pulse/config.toml` is read by the daemon at start and on `reloadConfig`, and written by it after each change, atomically (write to a temporary file, then rename). If the file fails to parse, the daemon runs on the defaults and never overwrites the file: it refuses a new profile, curve, charge limit or interval until the file is fixed, while *Auto* and the safety guard still hand the fans back to macOS. The TOML mapping is in `Config.swift` (`DaemonConfig`, `FanConfig`, `FanCurveConfig`, `FanShapeConfig`). A round-trip test covers the serializer.
 
 ## Tests
 

@@ -117,11 +117,10 @@ struct FanConfig: Codable, Equatable, Sendable {
         profile = try container.decodeIfPresent(String.self, forKey: .profile) ?? "auto"
         curves = try container.decodeIfPresent([FanCurveConfig].self, forKey: .curves) ?? []
         interval = PulseDaemon.clampedSamplingInterval(
-            (try container.decodeLenientDoubleIfPresent(forKey: .interval)).map { Int($0.rounded()) }
-                ?? PulseDaemon.defaultSamplingInterval
+            try container.decodeLenientDoubleIfPresent(forKey: .interval) ?? Double(PulseDaemon.defaultSamplingInterval)
         )
         battery_interval = (try container.decodeLenientDoubleIfPresent(forKey: .battery_interval))
-            .map { PulseDaemon.clampedSamplingInterval(Int($0.rounded())) }
+            .map(PulseDaemon.clampedSamplingInterval)
         follow_app = try container.decodeIfPresent(Bool.self, forKey: .follow_app) ?? false
         restore_profile = try container.decodeIfPresent(String.self, forKey: .restore_profile)
     }
@@ -398,13 +397,13 @@ extension DaemonConfig {
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
         var text = """
         [battery]
-        limit = "\(battery.limit)"
-        sleep_policy = "\(battery.sleep_policy)"
+        limit = \(TOMLFormat.string(battery.limit))
+        sleep_policy = \(TOMLFormat.string(battery.sleep_policy))
         magsafe_led = \(battery.magsafe_led ? "true" : "false")
         force_discharge = \(battery.force_discharge ? "true" : "false")
 
         [fan]
-        profile = "\(fan.profile)"
+        profile = \(TOMLFormat.string(fan.profile))
         interval = \(fan.interval)
         \(fan.battery_interval.map { "battery_interval = \($0)\n" } ?? "")\(fan.follow_app ? "follow_app = true\n" : "")\(fan.restore_profile.map { "restore_profile = \(TOMLFormat.string($0))\n" } ?? "")
         [safety]
@@ -419,6 +418,38 @@ extension DaemonConfig {
             text += TOMLFormat.curve(curve)
         }
         try text.write(toFile: path, atomically: true, encoding: .utf8)
+    }
+}
+
+// MARK: - Saving
+
+extension PulseDaemon {
+    /// Saves a change the user asked for: on disk first, then in memory, so a
+    /// failed write leaves both as they were. Refused while the file fails to
+    /// parse: `config` then holds the defaults, and writing them would erase the
+    /// user's curves.
+    func saveConfigLocked(_ change: (inout DaemonConfig) -> Void) throws {
+        try rejectIfConfigUnreadableLocked()
+        var changed = config
+        change(&changed)
+        try changed.write(toPath: configPath)
+        config = changed
+    }
+
+    /// Applies a change that must take effect whatever the file's state (fans
+    /// handed back to macOS, the app's lease): in memory first, then on disk,
+    /// unless the file fails to parse.
+    func applyConfigLocked(_ change: (inout DaemonConfig) -> Void) throws {
+        change(&config)
+        guard configError == nil else { return }
+        try config.write(toPath: configPath)
+    }
+
+    func rejectIfConfigUnreadableLocked() throws {
+        guard let configError else { return }
+        throw DaemonError.unsupported(
+            "Refusing to rewrite the config while it fails to parse: \(configError). Fix the file, then restart the service."
+        )
     }
 }
 

@@ -359,3 +359,15 @@ public struct SetSamplingIntervalRequestDTO: Codable, Equatable, Sendable {
         self.onBattery = onBattery
     }
 }
+
+extension TelemetryDTO {
+    /// The profile the user chose, also while it waits for the app
+    /// (`profile` then says "auto": macOS runs the fans).
+    public var chosenProfile: String { fanLease?.pausedProfile ?? profile }
+
+    /// That choice in words, for a test that puts it back.
+    public var chosenProfileLabel: String {
+        if let paused = fanLease?.pausedProfile { return "profile \(paused) (paused until Pulse opens)" }
+        return profile == "manual" ? "manual fan speed" : "profile \(profile)"
+    }
+}

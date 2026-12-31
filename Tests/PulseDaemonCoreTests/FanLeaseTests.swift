@@ -324,6 +324,124 @@ final class FanLeaseTests: XCTestCase {
         XCTAssertEqual(reloadedConfig().fan.profile, "auto")
     }
 
+    // MARK: The end of a test puts back what it replaced
+
+    func testAStressTestOfAPausedProfileLeavesItSavedAndPaused() throws {
+        let (backend, daemon) = try makePausedDaemon()
+
+        try daemon.setFanProfile("performance", temporaryFor: cli)
+        XCTAssertEqual(modes(backend), [1, 1])
+        try daemon.endTemporaryProfile(owner: cli, fallback: "flat")
+
+        try assertPausedFlat(backend, daemon)
+    }
+
+    func testAKilledStressTestOfAPausedProfileLeavesItPausedToo() throws {
+        let (backend, daemon) = try makePausedDaemon()
+        try daemon.setFanProfile("performance", temporaryFor: cli)
+
+        disconnect(cli, from: daemon)
+
+        try assertPausedFlat(backend, daemon)
+    }
+
+    func testAFanTestOfAPausedProfileLeavesItSavedAndPaused() throws {
+        let (backend, daemon) = try makePausedDaemon()
+
+        for fan in 0..<2 { try daemon.setFanManual(index: fan, rpm: 2500, force: false, temporaryFor: cli) }
+        XCTAssertEqual(modes(backend), [1, 1])
+        try daemon.endTemporaryProfile(owner: cli, fallback: "flat")
+
+        try assertPausedFlat(backend, daemon)
+    }
+
+    func testAKilledFanTestPutsTheCurveBack() throws {
+        let (backend, daemon) = makeDaemon(celsius: 70)
+        try daemon.upsertFanCurve(flat, activate: true)
+        try daemon.setFanManual(index: 0, rpm: 1500, force: false, temporaryFor: cli)
+
+        disconnect(cli, from: daemon)
+
+        XCTAssertEqual(daemon.telemetry().profile, "flat")
+        XCTAssertEqual(try XCTUnwrap(backend.float("F0Tg")), 2950, accuracy: 0.5)
+    }
+
+    func testAnAppOpenedDuringTheTestRunsThePausedCurve() throws {
+        let (backend, daemon) = try makePausedDaemon()
+        try daemon.setFanProfile("performance", temporaryFor: cli)
+        try daemon.setFanLease(.hold, owner: app)
+
+        try daemon.endTemporaryProfile(owner: cli, fallback: "flat")
+
+        XCTAssertEqual(daemon.telemetry().profile, "flat")
+        XCTAssertEqual(try XCTUnwrap(backend.float("F0Tg")), 2950, accuracy: 0.5)
+    }
+
+    func testAStressTestPutsManualSpeedsBack() throws {
+        let (backend, daemon) = makeDaemon(celsius: 70)
+        try daemon.upsertFanCurve(flat, activate: true)
+        try daemon.setFanManual(index: 0, rpm: 2000, force: false)
+        try daemon.setFanAuto(index: 1)
+        XCTAssertEqual(modes(backend), [1, 0])
+        try daemon.setFanProfile("performance", temporaryFor: cli)
+        try daemon.setFanProfile("silent", temporaryFor: cli)
+
+        try daemon.endTemporaryProfile(owner: cli, fallback: "manual")
+
+        XCTAssertEqual(daemon.telemetry().profile, "manual")
+        XCTAssertEqual(modes(backend), [1, 0], "only the fan held by hand")
+        XCTAssertEqual(try XCTUnwrap(backend.float("F0Tg")), 2000, accuracy: 0.5)
+        XCTAssertEqual(reloadedConfig().fan.profile, "flat", "the saved profile is untouched")
+    }
+
+    func testAnotherChoiceDuringTheTestFallsBackToTheName() throws {
+        let (_, daemon) = makeDaemon(celsius: 70)
+        try daemon.upsertFanCurve(flat, activate: true)
+        try daemon.setFanProfile("performance", temporaryFor: cli)
+        try daemon.setFanProfile("silent")
+
+        try daemon.endTemporaryProfile(owner: cli, fallback: "flat")
+
+        XCTAssertEqual(daemon.config.fan.profile, "flat")
+    }
+
+    func testTheEndOfATestDuringASafetyTripSaysSo() throws {
+        let (backend, daemon) = makeDaemon(celsius: 70)
+        try daemon.upsertFanCurve(flat, activate: true)
+        try daemon.setFanProfile("performance", temporaryFor: cli)
+        backend.setTemperature(115)
+        for _ in 0..<2 { daemon.evaluateFanSubsystemLocked() }
+        XCTAssertTrue(daemon.safetyGuard.isLatched)
+
+        XCTAssertThrowsError(try daemon.endTemporaryProfile(owner: cli, fallback: "flat"))
+
+        XCTAssertEqual(modes(backend), [0, 0])
+        XCTAssertEqual(daemon.config.fan.restore_profile, "flat", "comes back once cool")
+    }
+
+    /// "flat" saved, the app closed: macOS runs the fans.
+    private func makePausedDaemon() throws -> (backend: PulseFakeSMC, daemon: PulseDaemon) {
+        let (backend, daemon) = makeDaemon(celsius: 70)
+        try daemon.setFanLease(.hold, owner: app)
+        try daemon.upsertFanCurve(flat, activate: true)
+        disconnect(app, from: daemon)
+        XCTAssertEqual(daemon.telemetry().fanLease?.pausedProfile, "flat")
+        XCTAssertEqual(daemon.telemetry().chosenProfile, "flat")
+        return (backend, daemon)
+    }
+
+    private func assertPausedFlat(_ backend: PulseFakeSMC, _ daemon: PulseDaemon, line: UInt = #line) throws {
+        for _ in 0..<3 { daemon.evaluateFanSubsystemLocked() }
+        XCTAssertEqual(modes(backend), [0, 0], "macOS runs the fans", line: line)
+        XCTAssertEqual(daemon.telemetry().fanLease?.pausedProfile, "flat", line: line)
+        XCTAssertNil(daemon.temporaryProfile, line: line)
+        let saved = DaemonConfig.load(path: configPath).config.fan
+        XCTAssertEqual(saved.profile, "flat", line: line)
+        XCTAssertNil(saved.restore_profile, line: line)
+        try daemon.setFanLease(.hold, owner: UUID())
+        XCTAssertEqual(try XCTUnwrap(backend.float("F0Tg")), 2950, accuracy: 0.5, "the app resumes it", line: line)
+    }
+
     // MARK: Safety guard
 
     func testTheSafetyGuardStaysQuietWhileTheCurveIsPaused() throws {

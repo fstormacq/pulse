@@ -60,8 +60,8 @@ public struct SystemSnapshot: Equatable, Sendable {
 /// - A profile chosen by hand (app, command line) becomes the new base, and
 ///   the rules that hold at that moment are suspended until their condition
 ///   goes away: Pulse never undoes a choice the user just made.
-/// - After a safety trip the daemon stays on automatic until the user picks a
-///   profile: rules are suspended until then.
+/// - After a safety trip, rules wait until a profile runs again. The daemon
+///   putting back the one the trip interrupted is not a choice: the base stays.
 public struct AutomationEngine: Sendable {
     public static let settleSeconds: TimeInterval = 5
 
@@ -76,6 +76,8 @@ public struct AutomationEngine: Sendable {
     /// The profile Pulse last asked for; any other active profile was chosen
     /// by someone else.
     private var lastApplied: String?
+    /// The profiles the daemon may put back by itself after a safety trip.
+    private var interrupted: Set<String> = []
     /// A switch Pulse asked for and the daemon hasn't reported yet: until it
     /// does, the old profile in telemetry is not a manual choice.
     private var awaiting: (profile: String, from: String, since: Date)?
@@ -88,10 +90,19 @@ public struct AutomationEngine: Sendable {
 
     /// Call when the safety guard trips: the daemon switched to "auto" itself.
     public mutating func safetyTripped() {
+        // The trip may have come before a switch reached the daemon.
+        let running = [lastApplied, awaiting?.from].compactMap { $0 }.filter { $0 != "auto" && $0 != "manual" }
+        if !running.isEmpty { interrupted = Set(running) }
         suspendedForSafety = true
         awaiting = nil
         lastApplied = "auto"
         activeRule = nil
+    }
+
+    /// The daemon will not put the profile back by itself (repeated trips), or
+    /// the user is choosing one: the next profile is a choice.
+    public mutating func nextProfileIsAChoice() {
+        interrupted = []
     }
 
     /// Returns the profile to activate now, or nil to leave things as they are.
@@ -126,6 +137,10 @@ public struct AutomationEngine: Sendable {
             }
         }
         if baseProfile == nil { baseProfile = activeProfile }
+        if suspendedForSafety, interrupted.contains(activeProfile) {
+            suspendedForSafety = false
+            lastApplied = activeProfile
+        }
         if let lastApplied, activeProfile != lastApplied {
             // Chosen by hand (app, popover, command line).
             if activeProfile != "manual" { baseProfile = activeProfile }

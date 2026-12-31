@@ -77,6 +77,9 @@ func main() async {
     classicService.daemonVersion = "1.2.0"
     classicService.leaseSupported = false
     let classic = await PulseStore.preview(classicService, samples: 3, serviceSetup: .preview(.notRegistered))
+    // A development build next to the Pulse that installed the service.
+    let otherCopy = await PulseStore.preview(SampleService(), samples: 3, serviceSetup: .preview(
+        .notRegistered, home: ServiceSetup.AppHome(path: "/Users/me/pulse/dist/Pulse.app", exists: { _ in true })))
 
     for (name, store) in [("popover", normal), ("popover-readonly", readOnly), ("popover-alerts", alerts),
                           ("popover-macbookpro", macBookPro), ("popover-fanless", fanless), ("popover-updates", updates),
@@ -167,7 +170,8 @@ func main() async {
     oldService.leaseSupported = false
     let oldDaemon = await PulseStore.preview(oldService, samples: 3)
     for (name, store) in [("service", normal), ("service-old", oldDaemon), ("service-not-installed", readOnly),
-                          ("service-approval", approval), ("service-not-responding", stale), ("service-classic", classic)] {
+                          ("service-approval", approval), ("service-not-responding", stale), ("service-classic", classic),
+                          ("service-other-copy", otherCopy)] {
         for scheme in [ColorScheme.light, .dark] {
             await render(SettingsView(store: store, pane: .service), scheme: scheme,
                          to: output.appendingPathComponent("settings-\(name)-\(scheme == .dark ? "dark" : "light").png"))

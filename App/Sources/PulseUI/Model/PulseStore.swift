@@ -71,6 +71,8 @@ public final class PulseStore {
     @ObservationIgnored private var safetyObservers: [@MainActor (SafetyEvent) -> Void] = []
     /// Called after each poll (automatic profile switching).
     @ObservationIgnored public var onRefresh: (@MainActor () -> Void)?
+    /// Called when the user activates a profile in the app (not a rule).
+    @ObservationIgnored var onProfileChosen: (@MainActor () -> Void)?
 
     public func observeSafety(_ observer: @escaping @MainActor (SafetyEvent) -> Void) {
         safetyObservers.append(observer)
@@ -363,8 +365,9 @@ public final class PulseStore {
 
     // MARK: Actions
 
-    public func activate(_ profile: String) async {
+    public func activate(_ profile: String, byRule: Bool = false) async {
         guard busyProfile == nil, stressTest == nil else { return }
+        if !byRule { onProfileChosen?() }
         busyProfile = profile
         defer { busyProfile = nil }
         await perform { try $0.activate(profile: profile) }
