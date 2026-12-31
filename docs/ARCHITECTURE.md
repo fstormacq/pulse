@@ -75,7 +75,7 @@ Modules are listed from the bottom of the dependency graph to the top.
 
 | File | What |
 |---|---|
-| `FanCurveSpec.swift` | A curve as data: points or shape, sensors, hysteresis, rise and fall rates, smoothing, idle behaviour, validation. The built-in presets (`FanCurvePresets`: silent, balanced, performance) and reserved names. |
+| `FanCurveSpec.swift` | A curve as data: points or shape, sensors, hysteresis, rise and fall rates, smoothing, idle behaviour, validation. The built-in presets (`FanCurvePresets`: silent, balanced, performance) and reserved names. A preset changed by the user is saved in the config file as a curve with the preset's name; if that curve is invalid, the original runs. |
 | `FanCurveShape.swift` | The shapes (linear, sigmoid, exponential, logarithmic, steps) as normalized functions, compiled to ~32 points, and `FanSpeedRange` (% ↔ RPM for one fan). |
 | `PolicyEngine.swift` | `FanCurveEngine` (aggregation, smoothing, hysteresis, rate limiting), `FanSafetyGuard`, and the battery and sleep state machines (from smctl). |
 
@@ -176,6 +176,7 @@ The command tree is flat: `status` (the default: plain `pulse` in a terminal is 
 | `ServiceInstaller.swift` | `ServiceRegistrar`, the protocol over `SMAppService.daemon` (faked in tests and snapshots), the bundled helpers, the `pulse` link, launch at login. |
 | `ServiceSetup.swift` | The service's status as the user sees it (`ServiceStatus`: not installed, waiting for approval, starting, not responding, running), and the actions: install or move after an explanation, approve again, uninstall, restart, link the `pulse` command through the service. |
 | `CurveDraft.swift`, `CurveEditorModel.swift`, `CurvePreview.swift`, `CurveNaming.swift`, `CurveSummary.swift`, `FanRangeNote.swift` | The curve editor: an editable copy of a curve with undo, chart interactions, the live preview computed with `PolicyEngine`, names and plain-language summaries. |
+| `CurveAssistant.swift` | The guided creation of a curve: its four steps and their answers, applied to a `CurveEditorModel`. Nothing is saved before `finish`. |
 | `Automation.swift`, `AutomationController.swift` | Rules that switch the profile (apps open, Low Power Mode, battery, adapter) and the system signals they watch. |
 | `SafetyAlerts.swift` | Notifications when the safety guard engages and releases. |
 | `StressTest.swift` | The stress test sheet's model and the previous run per curve. |

@@ -24,9 +24,12 @@ public enum CurveSummary {
         } else {
             source = spec.sensors.map { SensorGroupName.title(for: $0) }.joined(separator: ", ")
         }
-        if spec.weights.isEmpty { return source + ", hottest" }
+        switch spec.aggregation {
+        case .hottest: return source + ", hottest sensor"
+        case .hottestGroup: return source + ", hottest group"
         // Equal weights (what the editor writes) are a plain average.
-        return source + (Set(spec.weights.values).count == 1 ? ", average" : ", weighted average")
+        case .average: return source + (Set(spec.weights.values).count > 1 ? ", weighted average" : ", average")
+        }
     }
 
     public static func response(_ spec: FanCurveSpec) -> String {

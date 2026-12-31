@@ -388,6 +388,13 @@ public final class PulseStore {
         await perform { try $0.delete(curve: name) }
     }
 
+    /// Forgets the user's changes to a preset: for the daemon, deleting a
+    /// preset brings its original back.
+    @discardableResult
+    public func reset(preset name: String) async -> Bool {
+        await perform { try $0.delete(curve: name) }
+    }
+
     /// Saves a copy of `spec` under a new name and returns that name.
     public func duplicate(_ spec: FanCurveSpec) async -> String? {
         var copy = spec
@@ -397,16 +404,13 @@ public final class PulseStore {
         return await save(copy, activate: false) ? copy.name : nil
     }
 
-    /// Saves a new curve (Balanced's shape, as a sensible start) and returns its name.
-    public func createCurve() async -> String? {
-        let labels = Set(curveEntries.compactMap(\.spec.label))
-        var label = "Custom"
-        var index = 2
-        while labels.contains(label) { label = "Custom \(index)"; index += 1 }
-        var spec = FanCurvePresets.balanced
+    /// Saves a new curve under `label` and returns the name made from it.
+    public func createCurve(_ spec: FanCurveSpec, label: String, activate: Bool = false) async -> String? {
+        guard let label = CurveNaming.cleanLabel(label) else { return nil }
+        var spec = spec
         spec.label = label
         spec.name = CurveNaming.uniqueName(base: label, existing: curveNames)
-        return await save(spec, activate: false) ? spec.name : nil
+        return await save(spec, activate: activate) ? spec.name : nil
     }
 
     /// Changes a user curve's display label; its technical name stays the same.
@@ -475,7 +479,7 @@ public final class PulseStore {
 
     var curveNames: Set<String> { Set(curveEntries.map(\.spec.name)).union(invalidCurves.keys) }
 
-    /// User curves can be created and changed only through the daemon.
+    /// Curves can be created and changed only through the daemon.
     public var canEditCurves: Bool { daemonState.isConnected }
 
     public var canControlFans: Bool { daemonState.isConnected && !fans.isEmpty }

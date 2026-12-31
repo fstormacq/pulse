@@ -12,18 +12,24 @@ public enum SensorGroup: String, CaseIterable, Identifiable, Sendable {
     public var title: String { SensorGroupName.title(for: rawValue) }
 }
 
-/// How the selected sensors become one temperature.
-public enum SensorAggregation: String, CaseIterable, Identifiable, Sendable {
-    /// The hottest sensor (smctl's default, and every preset's).
-    case hottest
-    /// The average of the selected groups, each counting the same.
-    case average
+extension FanCurveAggregation {
+    /// The editor's choices, the one Pulse suggests first.
+    public static let choices: [FanCurveAggregation] = [.hottestGroup, .hottest, .average]
 
-    public var id: String { rawValue }
     public var title: String {
         switch self {
         case .hottest: return "Hottest sensor"
+        case .hottestGroup: return "Hottest group"
         case .average: return "Average"
+        }
+    }
+
+    /// When to pick it, for the assistant's cards.
+    public var explanation: String {
+        switch self {
+        case .hottestGroup: return "The higher of the CPU and GPU averages. One busy core does not rev the fan."
+        case .hottest: return "The single hottest sensor. Reacts first, and to any hot spot."
+        case .average: return "The mean of the CPU and GPU averages. Calmest, but a cool GPU hides a hot CPU."
         }
     }
 }
@@ -288,26 +294,13 @@ public struct CurveDraft: Equatable, Sendable {
 
     public mutating func setSensorGroups(_ groups: Set<SensorGroup>) {
         spec.sensors = SensorGroup.allCases.filter(groups.contains).map(\.pattern) + customSensors
-        applyAggregation(aggregation)
+        spec.setAggregation(aggregation)
     }
 
-    public var aggregation: SensorAggregation {
-        spec.weights.isEmpty ? .hottest : .average
-    }
+    public var aggregation: FanCurveAggregation { spec.aggregation }
 
-    public mutating func setAggregation(_ aggregation: SensorAggregation) {
-        applyAggregation(aggregation)
-    }
-
-    /// Average = equal weights on the selected patterns (or every sensor).
-    private mutating func applyAggregation(_ aggregation: SensorAggregation) {
-        switch aggregation {
-        case .hottest:
-            spec.weights = [:]
-        case .average:
-            let keys = spec.sensors.isEmpty ? ["*"] : spec.sensors
-            spec.weights = Dictionary(uniqueKeysWithValues: keys.map { ($0, 1.0) })
-        }
+    public mutating func setAggregation(_ aggregation: FanCurveAggregation) {
+        spec.setAggregation(aggregation)
     }
 
     public mutating func setIdle(_ idle: FanCurveIdle) {

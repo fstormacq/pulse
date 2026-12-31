@@ -89,6 +89,21 @@ final class CurveCommandsTests: XCTestCase {
         XCTAssertEqual(switched.shape?.steepness, FanCurveShapeKind.sigmoid.defaultSteepness, "a new shape type gets its own default steepness")
     }
 
+    func testUseChoosesWhatTheCurveFollows() throws {
+        let shape = ["--shape", "linear", "--start", "60", "--end", "90", "--sensors", "Tp*,Tg*"]
+        XCTAssertEqual(try build(["a"] + shape).aggregation, .hottest)
+        XCTAssertEqual(try build(["a", "--use", "Hottest-Group"] + shape).aggregation, .hottestGroup)
+        let average = try build(["a", "--use", "average"] + shape)
+        XCTAssertEqual(average.weights, ["Tp*": 1, "Tg*": 1])
+        XCTAssertThrowsError(try build(["a", "--use", "coldest"] + shape))
+
+        // Changing the sensors of an average moves the average to them.
+        let existing = presets + [FanCurveEntryDTO(builtin: false, spec: average)]
+        let gpu = try build(["a", "--sensors", "Tg*"], existing: existing)
+        XCTAssertEqual(gpu.weights, ["Tg*": 1])
+        XCTAssertEqual(gpu.aggregation, .average)
+    }
+
     func testPointsReplaceAShapeAndCannotBeMixedWithShapeOptions() throws {
         let spec = try build(["perf2", "--from", "performance", "--points", "60:10%,90:max"])
         XCTAssertNil(spec.shape)
@@ -106,7 +121,20 @@ final class CurveCommandsTests: XCTestCase {
     func testNamesAreLowercasedAndValidated() throws {
         XCTAssertEqual(try build(["Night", "--shape", "linear", "--start", "60", "--end", "90"]).name, "night")
         XCTAssertThrowsError(try build(["night mode", "--shape", "linear", "--start", "60", "--end", "90"]).validate())
-        XCTAssertThrowsError(try build(["balanced", "--shape", "linear", "--start", "60", "--end", "90"]).validate(), "reserved")
+        XCTAssertThrowsError(try build(["quiet", "--shape", "linear", "--start", "60", "--end", "90"]).validate(), "reserved")
+    }
+
+    func testAPresetIsEditedInPlace() throws {
+        let spec = try build(["Balanced", "--start", "65"])
+        var expected = FanCurvePresets.balanced
+        expected.shape?.startCelsius = 65
+        XCTAssertEqual(spec, expected, "only what is given changes")
+        XCTAssertNoThrow(try spec.validate())
+        XCTAssertThrowsError(try build(["balanced", "--label", "Mine"]), "presets keep their name")
+
+        XCTAssertNoThrow(try CurveReset.parse(["Balanced"]))
+        XCTAssertThrowsError(try CurveReset.parse(["night"]), "only presets are reset")
+        XCTAssertThrowsError(try CurveDelete.parse(["balanced"]).run(), "refused before asking the service")
     }
 
     // MARK: Rendering

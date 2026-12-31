@@ -105,6 +105,44 @@ final class PulseFanCurveTests: XCTestCase {
         }
     }
 
+    func testAggregationRoundTripsAndOnlyAppearsWhenNeeded() throws {
+        let daemon = makeDaemon().daemon
+        let shape = try FanCurveShape(kind: .linear, startCelsius: 60, endCelsius: 90)
+        let sensors = ["Tp*", "Tg*"]
+        var average = FanCurveSpec(name: "mean", sensors: sensors, shape: shape)
+        average.setAggregation(.average)
+        let specs = [
+            FanCurveSpec(name: "group", sensors: sensors, aggregation: .hottestGroup, shape: shape),
+            FanCurveSpec(name: "hot", sensors: sensors, shape: shape),
+            average
+        ]
+        for spec in specs { try daemon.upsertFanCurve(spec, activate: false) }
+
+        let text = try String(contentsOfFile: configPath, encoding: .utf8)
+        XCTAssertEqual(text.components(separatedBy: "aggregation = ").count, 2, "only what the weights don't say")
+        XCTAssertTrue(text.contains("aggregation = \"hottest-group\""), text)
+        let reloaded = makeDaemon().daemon
+        for spec in specs {
+            XCTAssertEqual(try reloaded.fanCurveSpecLocked(named: spec.name), spec)
+        }
+    }
+
+    func testAnUnknownAggregationIsReportedAndLeavesOtherCurvesUsable() throws {
+        try """
+        [[fan.curves]]
+        name = "typo"
+        points = [[60, 1000], [90, "max"]]
+        aggregation = "hotest"
+
+        [[fan.curves]]
+        name = "fine"
+        points = [[60, 1000], [90, "max"]]
+        """.write(toFile: configPath, atomically: true, encoding: .utf8)
+        let list = makeDaemon().daemon.listFanCurves()
+        XCTAssertTrue(list.invalid["typo"]?.contains("hottest-group") == true, "\(list.invalid)")
+        XCTAssertTrue(list.curves.contains { $0.spec.name == "fine" })
+    }
+
     func testPercentagesAreWrittenWithoutFloatingPointNoise() throws {
         let daemon = makeDaemon().daemon
         let shape = try FanCurveShape(kind: .linear, startCelsius: 60, endCelsius: 90, minimumFraction: 0.07, maximumFraction: 0.29)
@@ -141,8 +179,8 @@ final class PulseFanCurveTests: XCTestCase {
     func testUpsertRejectsInvalidCurvesWithoutTouchingTheConfig() throws {
         let daemon = makeDaemon().daemon
         let invalid: [FanCurveSpec] = [
-            linearSpec(name: "balanced"),                 // reserved preset
             linearSpec(name: "auto"),                     // system mode
+            linearSpec(name: "quiet"),                    // smctl built-in
             linearSpec(name: "Night Mode"),               // uppercase and space
             linearSpec(name: "bad\"name"),                // would break TOML
             FanCurveSpec(name: "empty"),                  // neither shape nor points
@@ -486,9 +524,66 @@ final class PulseFanCurveTests: XCTestCase {
         XCTAssertEqual(makeDaemon().daemon.config.fan.profile, "auto", "persisted")
     }
 
-    func testDeleteRejectsBuiltInsAndUnknownNames() throws {
+    // MARK: Edited presets
+
+    func testAnEditedPresetIsSavedRunsAndResets() throws {
+        let (backend, daemon) = makeDaemon(celsius: 70)
+        var edited = FanCurveSpec(name: "balanced", label: "Mine", points: [FanCurveSpecPoint(50, .percent(0)), FanCurveSpecPoint(90, .percent(100))])
+        try daemon.upsertFanCurve(edited, activate: true)
+        edited.label = "Balanced"
+        XCTAssertEqual(try XCTUnwrap(backend.float("F0Tg")), 2950, accuracy: 0.5, "the edited version drives the fan")
+
+        for daemon in [daemon, makeDaemon().daemon] {
+            let entry = try XCTUnwrap(daemon.listFanCurves().curves.first { $0.spec.name == "balanced" })
+            XCTAssertTrue(entry.builtin)
+            XCTAssertTrue(entry.modified)
+            XCTAssertEqual(entry.spec, edited, "a preset keeps its label")
+            XCTAssertEqual(daemon.listFanCurves().curves.filter { $0.spec.name == "balanced" }.count, 1)
+        }
+
+        // Reset: the profile stays active, the original runs from the next reading.
+        try daemon.deleteFanCurve(named: "balanced")
+        XCTAssertEqual(daemon.config.fan.profile, "balanced")
+        XCTAssertEqual(backend.values["F0Md"], [1], "never handed to macOS on the way")
+        XCTAssertEqual(try daemon.fanCurveSpecLocked(named: "balanced"), FanCurvePresets.balanced)
+        XCTAssertFalse(try String(contentsOfFile: configPath, encoding: .utf8).contains("[[fan.curves]]"))
+        XCTAssertFalse(daemon.listFanCurves().curves.contains(where: \.modified))
+        XCTAssertNoThrow(try daemon.deleteFanCurve(named: "balanced"), "already the original")
+    }
+
+    func testEditingAPresetBackToTheOriginalForgetsTheEdit() throws {
         let daemon = makeDaemon().daemon
-        XCTAssertThrowsError(try daemon.deleteFanCurve(named: "balanced"))
+        try daemon.upsertFanCurve(linearSpec(name: "silent"), activate: false)
+        XCTAssertEqual(daemon.config.fan.curves.map(\.name), ["silent"])
+        try daemon.upsertFanCurve(FanCurvePresets.silent, activate: false)
+        XCTAssertTrue(daemon.config.fan.curves.isEmpty)
+    }
+
+    func testABrokenEditedPresetFallsBackToTheOriginal() throws {
+        try """
+        [[fan.curves]]
+        name = "balanced"
+        shape = { type = "zigzag", start = 60, end = 90 }
+        """.write(toFile: configPath, atomically: true, encoding: .utf8)
+        let daemon = makeDaemon().daemon
+        XCTAssertEqual(try daemon.fanCurveSpecLocked(named: "balanced"), FanCurvePresets.balanced)
+        let list = daemon.listFanCurves()
+        XCTAssertTrue(list.invalid["balanced"]?.contains("zigzag") == true, "\(list.invalid)")
+        XCTAssertEqual(list.curves.first { $0.spec.name == "balanced" }?.modified, false)
+    }
+
+    /// Pulse 2.0 sends no `modified`.
+    func testAnEntryFromAnOlderDaemonIsNotModified() throws {
+        var json = try JSONSerialization.jsonObject(
+            with: JSONEncoder().encode(FanCurveEntryDTO(builtin: true, modified: true, spec: FanCurvePresets.silent))) as! [String: Any]
+        json.removeValue(forKey: "modified")
+        let entry = try JSONDecoder().decode(FanCurveEntryDTO.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(entry, FanCurveEntryDTO(builtin: true, spec: FanCurvePresets.silent))
+    }
+
+    func testDeleteRejectsSystemModesAndUnknownNames() throws {
+        let daemon = makeDaemon().daemon
+        XCTAssertThrowsError(try daemon.deleteFanCurve(named: "auto"))
         XCTAssertThrowsError(try daemon.deleteFanCurve(named: "quiet"))
         XCTAssertThrowsError(try daemon.deleteFanCurve(named: "missing"))
     }

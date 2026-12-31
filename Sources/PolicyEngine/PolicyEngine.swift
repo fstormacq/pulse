@@ -331,10 +331,29 @@ public struct FanTemperatureSample: Codable, Equatable, Sendable {
     }
 }
 
+/// How a curve's sensors become one temperature.
+public enum FanCurveAggregation: String, Codable, CaseIterable, Sendable {
+    /// The hottest sensor: any hot spot speeds the fan up.
+    case hottest
+    /// The hottest group average (CPU, GPU, board): the same heat asks for the
+    /// same speed whichever block it comes from, and one busy core among many
+    /// does not rev the fan.
+    case hottestGroup = "hottest-group"
+    /// The mean of the group averages, each group counting by its weight.
+    case average
+
+    /// What a curve without an explicit choice does: configs written before
+    /// Pulse 2.1 only have weights, which meant an average.
+    public static func implied(byWeights weights: [String: Double]) -> FanCurveAggregation {
+        weights.isEmpty ? .hottest : .average
+    }
+}
+
 public struct FanCurve: Codable, Equatable, Sendable {
     public var name: String
     public var sensors: [String]
     public var sensorWeights: [String: Double]
+    public var aggregation: FanCurveAggregation
     public var points: [FanCurvePoint]
     public var hysteresisCelsius: Double
     public var slewRateRPMPerSecond: Double?
@@ -347,6 +366,7 @@ public struct FanCurve: Codable, Equatable, Sendable {
         name: String,
         sensors: [String] = [],
         sensorWeights: [String: Double] = [:],
+        aggregation: FanCurveAggregation? = nil,
         points: [FanCurvePoint],
         hysteresisCelsius: Double = 0,
         slewRateRPMPerSecond: Double? = nil,
@@ -363,6 +383,7 @@ public struct FanCurve: Codable, Equatable, Sendable {
         self.name = name
         self.sensors = sensors
         self.sensorWeights = sensorWeights.filter { $0.value > 0 }
+        self.aggregation = aggregation ?? .implied(byWeights: self.sensorWeights)
         self.points = sortedPoints
         self.hysteresisCelsius = max(0, hysteresisCelsius)
         self.slewRateRPMPerSecond = slewRateRPMPerSecond.map { max(0, $0) }
@@ -416,6 +437,23 @@ public struct FanCurveEvaluation: Codable, Equatable, Sendable {
     }
 }
 
+/// One sensor group's readings, while `FanCurveEngine.aggregate` sums them.
+private struct SensorGroupSum {
+    private var weightedCelsius = 0.0
+    private var totalWeight = 0.0
+    private var count = 0.0
+
+    mutating func add(_ celsius: Double, weight: Double) {
+        weightedCelsius += celsius * weight
+        totalWeight += weight
+        count += 1
+    }
+
+    var mean: Double { weightedCelsius / totalWeight }
+    /// The group's say in an average: its sensors' mean weight, not their sum.
+    var share: Double { totalWeight / count }
+}
+
 public struct FanCurveEngine: Sendable {
     public private(set) var lastEffectiveTemperature: Double?
     public private(set) var lastRPM: Double?
@@ -433,7 +471,7 @@ public struct FanCurveEngine: Sendable {
         samples: [FanTemperatureSample],
         now: Date
     ) throws -> FanCurveEvaluation {
-        let aggregated = try Self.aggregate(samples: samples, sensors: curve.sensors, weights: curve.sensorWeights)
+        let aggregated = try Self.aggregate(samples: samples, sensors: curve.sensors, weights: curve.sensorWeights, aggregation: curve.aggregation)
         let smoothed = smoothedTemperature(aggregated, timeConstant: curve.smoothingSeconds, now: now)
         let effectiveTemperature = Self.hysteresisAdjustedTemperature(
             aggregated: smoothed,
@@ -511,13 +549,15 @@ public struct FanCurveEngine: Sendable {
         return last.rpm
     }
 
-    /// One temperature for the curve: the hottest selected sensor or, with
-    /// weights, an average in which each sensor group (CPU, GPU, board) counts
-    /// once, whatever its number of sensors.
+    /// One temperature for the curve (see `FanCurveAggregation`). Averages are
+    /// taken group by group (CPU, GPU, board), so a group counts the same
+    /// whatever its number of sensors: an M4 has 12 CPU sensors and 4 GPU ones,
+    /// and a plain average would let the CPU decide for three quarters.
     public static func aggregate(
         samples: [FanTemperatureSample],
         sensors: [String] = [],
-        weights: [String: Double] = [:]
+        weights: [String: Double] = [:],
+        aggregation: FanCurveAggregation? = nil
     ) throws -> Double {
         let selected = samples.filter { sample in
             sensors.isEmpty || SensorSelector.matches(sample.sensor, anyOf: sensors)
@@ -531,25 +571,20 @@ public struct FanCurveEngine: Sendable {
         let pool = plausible.isEmpty ? selected : plausible
 
         let positiveWeights = weights.filter { $0.value > 0 }
-        if !positiveWeights.isEmpty {
-            let weighted = pool.compactMap { sample in
-                SensorSelector.weight(for: sample.sensor, in: positiveWeights).map { weight in
-                    (group: SensorSelector.group(of: sample.sensor), celsius: sample.celsius, weight: weight)
+        let aggregation = aggregation ?? .implied(byWeights: positiveWeights)
+        if aggregation != .hottest {
+            var groups: [String: SensorGroupSum] = [:]
+            for sample in pool {
+                // Without weights every sensor counts; with weights, only those they name.
+                guard let weight = positiveWeights.isEmpty ? 1 : SensorSelector.weight(for: sample.sensor, in: positiveWeights) else {
+                    continue
                 }
+                groups[SensorSelector.group(of: sample.sensor), default: SensorGroupSum()].add(sample.celsius, weight: weight)
             }
-            // Each sensor's weight is divided by the size of its group: an M4 has
-            // 12 CPU sensors and 4 GPU ones, and a plain average would let the CPU
-            // decide for three quarters.
-            let groupSizes = Dictionary(grouping: weighted, by: \.group).mapValues { Double($0.count) }
-            var weightedSum = 0.0
-            var totalWeight = 0.0
-            for sample in weighted {
-                let weight = sample.weight / groupSizes[sample.group, default: 1]
-                weightedSum += sample.celsius * weight
-                totalWeight += weight
-            }
-            if totalWeight > 0 {
-                return weightedSum / totalWeight
+            if !groups.isEmpty {
+                guard aggregation == .average else { return groups.values.map(\.mean).max() ?? 0 }
+                let totalShare = groups.values.reduce(0) { $0 + $1.share }
+                return groups.values.reduce(0) { $0 + $1.mean * $1.share } / totalShare
             }
         }
 

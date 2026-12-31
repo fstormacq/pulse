@@ -113,7 +113,7 @@ Activity Monitor counts both, so it shows about 0.5–1 GB more than Pulse. Memo
 |---|---|
 | **Auto** | macOS drives the fans, as if Pulse weren't there. |
 | **Silent** | Stays quiet until the chip gets really hot (from 80 °C), then catches up quickly. |
-| **Balanced** | Calm at light load, then a decisive climb between 70 and 100 °C. |
+| **Balanced** | Calm at light load, then a decisive climb around 80 °C, whether the CPU or the GPU heats up. |
 | **Performance** | Fans always spinning, rising steadily from 55 °C: cooler under sustained load. |
 
 <p align="center">
@@ -127,7 +127,7 @@ Apple silicon chips run hot by design: hot spots idle around 55–65 °C and rea
 
 ### Your own curves
 
-In **Settings › Curves**, duplicate a profile (or click **+**) and shape it on the chart: drag the ends of the ramp or free points, pick a shape, choose which sensors it watches and how fast the fans may speed up or slow down. A live marker shows the current temperature and the speed the curve would ask for.
+In **Settings › Curves**, change a preset directly (**Reset to Default** brings back the original), or click **+** to build a new curve step by step. Shape it on the chart: drag the ends of the ramp or free points, pick a shape, choose which sensors it watches and how fast the fans may speed up or slow down. A live marker shows the current temperature and the speed the curve would ask for.
 
 <p align="center">
   <picture>
@@ -227,7 +227,7 @@ $ brew uninstall fstormacq/tap/pulse-cli
 
 At every sensor read (every 2 s by default, 1 to 5 s in Settings › General › Sensors, optionally slower on battery):
 
-1. Take the **hottest** of the curve's sensors (all of them by default). Sensors of powered-down parts are ignored: an idle GPU reads ~0 °C.
+1. Turn the curve's sensors into one temperature. Depending on the curve, it is the average of the **hottest group** (CPU or GPU), the **hottest sensor**, or the **average** of the groups. Sensors of powered-down parts are ignored, because an idle GPU reads ~0 °C.
 2. **Smooth** it, so a one-second spike does not rev the fan.
 3. Apply **hysteresis**: the temperature has to drop a few degrees before the fan slows down.
 4. Read the speed off the curve, in percent: 0 % is the fan's minimum RPM, 100 % its maximum.
@@ -235,9 +235,9 @@ At every sensor read (every 2 s by default, 1 to 5 s in Settings › General ›
 
 | Preset | Shape | Ramp | Speed | Smoothing | Hysteresis | Rise / fall |
 |---|---|---|---|---|---|---|
-| **Silent** | exponential (steepness 3) | 80 → 105 °C | 0 → 100 % | 10 s | 3 °C | 5 / 2 %/s |
-| **Balanced** | sigmoid (steepness 8) | 70 → 100 °C | 0 → 100 % | 6 s | 3 °C | 3 / 1 %/s |
-| **Performance** | linear, on the CPU average | 55 → 90 °C | 10 → 100 % | 5 s | 2 °C | 10 / 4 %/s |
+| **Silent** | exponential (steepness 3), on the hottest sensor | 80 → 105 °C | 0 → 100 % | 10 s | 3 °C | 5 / 2 %/s |
+| **Balanced** | sigmoid (steepness 10), on the hottest group | 60 → 100 °C | 0 → 100 % | 5 s | 2 °C | 4 / 1 %/s |
+| **Performance** | linear, on the hottest group | 55 → 90 °C | 10 → 100 % | 5 s | 2 °C | 10 / 4 %/s |
 
 </details>
 

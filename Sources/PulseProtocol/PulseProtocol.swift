@@ -306,13 +306,29 @@ public struct TelemetryDTO: Codable, Equatable, Sendable {
 }
 
 public struct FanCurveEntryDTO: Codable, Equatable, Sendable {
-    /// Built-in presets are read-only; duplicate them under a new name to customize.
+    /// One of Pulse's presets. It can be edited, but not renamed or deleted:
+    /// deleting it removes the user's version and brings the original back.
     public var builtin: Bool
+    /// A preset the user changed: `spec` is their version.
+    public var modified: Bool
     public var spec: FanCurveSpec
 
-    public init(builtin: Bool, spec: FanCurveSpec) {
+    public init(builtin: Bool, modified: Bool = false, spec: FanCurveSpec) {
         self.builtin = builtin
+        self.modified = modified
         self.spec = spec
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case builtin, modified, spec
+    }
+
+    /// `modified` is absent from daemons before 2.1, whose presets were read-only.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        builtin = try container.decode(Bool.self, forKey: .builtin)
+        modified = try container.decodeIfPresent(Bool.self, forKey: .modified) ?? false
+        spec = try container.decode(FanCurveSpec.self, forKey: .spec)
     }
 }
 

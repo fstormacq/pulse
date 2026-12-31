@@ -34,10 +34,21 @@ On **Auto**, macOS drives the fans exactly as it would without Pulse.
 |---|---|---|---|
 | **Auto** | macOS decides. Pulse only shows the readings. | – | – |
 | **Silent** | Stays quiet as long as it can, then ramps up late and fast. | the hottest sensor | 80–105 °C |
-| **Balanced** | Calm at rest, a clear rise in the middle of the range. | the hottest sensor | 70–100 °C |
-| **Performance** | A straight ramp that cools early, for sustained work. Never below 10 %. | the CPU average | 55–90 °C |
+| **Balanced** | Calm at rest, a clear rise around 80 °C. | the hotter of the CPU and GPU (averages) | 60–100 °C |
+| **Performance** | A straight ramp that cools early, for sustained work. Never below 10 %. | the hotter of the CPU and GPU (averages) | 55–90 °C |
 
-The presets are read-only. Duplicate one in **Settings › Curves** to make your own version.
+You can change a preset directly in **Settings › Curves**. It is then marked *Modified*, and **Reset to Default** brings back the original. A preset can't be renamed or deleted. In Terminal, the same actions are `pulse curve set balanced --start 58` and `pulse curve reset balanced`.
+
+## Creating a curve
+
+Click **+** in **Settings › Curves**. Pulse asks four questions, with the curve and its description in view at each step:
+
+1. **Shape**: how the fan speeds up, and at which temperatures the ramp starts and ends.
+2. **Sensors**: the CPU, the GPU, or both.
+3. **Response**: which temperature the curve follows, and how fast the fan may change speed. **Advanced…** gives the exact values.
+4. **Name**: then **Create**, or **Create & Activate** to use it right away.
+
+Nothing is saved before the last step. To start from an existing curve, right-click it and choose **Duplicate**.
 
 ## Reading a curve
 
@@ -60,7 +71,13 @@ The live marker shows the current temperature and the speed the curve asks for. 
 
 **Sensors.** Which temperatures drive the curve. CPU and GPU are the chip's hot spots; they react fastest to load. Unchecking everything uses every sensor.
 
-**Hottest or average.** *Hottest*: the curve follows the warmest checked sensor, so any hot spot speeds the fan up (safest, Apple's own approach). *Average*: the mean of each checked group, then of the groups, so CPU and GPU count the same, however many sensors each has. Calmer, but slower to react to one busy core.
+**What the curve follows.** The checked sensors are turned into one temperature, in one of three ways:
+
+- **Hottest group**: Pulse averages each checked group, then follows the highest average. The same heat gives the same speed whether it comes from the CPU or the GPU, and one busy core doesn't rev the fan.
+- **Hottest sensor**: the curve follows the warmest checked sensor, so any hot spot speeds the fan up.
+- **Average**: the curve follows the mean of the groups' averages. This is the calmest choice, but a cool group hides a hot one. For example, a GPU at 80 °C next to a CPU at 60 °C counts as 70 °C.
+
+The temperature limit below watches every sensor on its own, whatever the curve follows. In Terminal, the same setting is `pulse curve set night --use hottest-group` (or `hottest`, or `average`).
 
 **Smoothing.** Averages the temperature over this many seconds before reading the curve, so a one-second spike (opening an app) doesn't rev the fan. Longer is quieter but reacts later to sustained load.
 

@@ -1,7 +1,7 @@
 import PolicyEngine
 import SwiftUI
 
-/// Sensors and response settings of a user curve, each change undoable.
+/// Sensors and response settings of a curve, each change undoable.
 struct CurveSettingsForm: View {
     @Bindable var model: CurveEditorModel
     /// The daemon allows stopping fans (`[safety] allow_below_minimum = true`).
@@ -26,15 +26,13 @@ struct CurveSettingsForm: View {
                         }
                         Spacer(minLength: 8)
                         Picker("Use", selection: aggregationBinding) {
-                            Text("Hottest").tag(SensorAggregation.hottest)
-                            Text("Average").tag(SensorAggregation.average)
+                            ForEach(FanCurveAggregation.choices, id: \.self) { Text($0.title).tag($0) }
                         }
-                        .pickerStyle(.segmented)
+                        .pickerStyle(.menu)
                         .controlSize(.small)
                         .labelsHidden()
-                        .controlSize(.small)
                         .fixedSize()
-                        InfoButton("Hottest or average", CurveHelp.aggregation)
+                        InfoButton("What the curve follows", CurveHelp.aggregation)
                     }
                     .gridCellColumns(3)
                 }
@@ -124,7 +122,7 @@ struct CurveSettingsForm: View {
         }
     }
 
-    private var aggregationBinding: Binding<SensorAggregation> {
+    private var aggregationBinding: Binding<FanCurveAggregation> {
         Binding {
             draft.aggregation
         } set: { aggregation in

@@ -55,6 +55,11 @@ func main() async {
 
     let macBookPro = await PulseStore.preview(SampleService(profile: "performance", fanRanges: SampleService.macBookProFans))
     let fanless = await PulseStore.preview(SampleService(fanRanges: []))
+    let editedService = SampleService()
+    var editedPreset = FanCurvePresets.balanced
+    editedPreset.shape?.startCelsius = 55
+    try? editedService.upsert(editedPreset, activate: false)
+    let edited = await PulseStore.preview(editedService)
     let stressing = await PulseStore.preview(SampleService(profile: "night"), stressTest: "Night")
     // After an upgrade to 1.0.0: the service (0.9.0) did not restart, and it has
     // seen 1.1.0 on GitHub.
@@ -123,12 +128,22 @@ func main() async {
                          scheme: scheme, to: output.appendingPathComponent("menubar-\(name)-\(scheme == .dark ? "dark" : "light").png"))
         }
     }
-    for (name, store, curve) in [("curves", normal, "balanced"), ("curves-user", normal, "night"), ("curves-points", normal, "steady"), ("curves-readonly", readOnly, "silent"),
+    for (name, store, curve) in [("curves", normal, "balanced"), ("curves-user", normal, "night"), ("curves-points", normal, "steady"), ("curves-readonly", readOnly, "silent"), ("curves-preset-modified", edited, "balanced"),
                                 ("curves-macbookpro", macBookPro, "night"), ("curves-fanless", fanless, "night")] {
         for scheme in [ColorScheme.light, .dark] {
             await render(SettingsView(store: store, pane: .curves, navigation: SettingsNavigation(selectedCurve: curve)), scheme: scheme,
                          to: output.appendingPathComponent("settings-\(name)-\(scheme == .dark ? "dark" : "light").png"))
         }
+    }
+    // The guided creation of a curve, step by step.
+    let assistant = CurveAssistant(range: FanSpeedRange(minimumRPM: 1000, maximumRPM: 4900))
+    assistant.label = "Late night"
+    for step in CurveAssistantStep.allCases {
+        for scheme in [ColorScheme.light, .dark] {
+            await render(CurveAssistantSheet(assistant: assistant, store: normal, hasFanRange: true) { _ in }, scheme: scheme,
+                         to: output.appendingPathComponent("curve-assistant-\(step.rawValue + 1)-\(step.title.lowercased())-\(scheme == .dark ? "dark" : "light").png"))
+        }
+        assistant.next()
     }
     // Stress test sheet: a finished run over the previous one.
     let stress = StressTestModel.preview(profile: "night", title: "Night",

@@ -40,17 +40,17 @@ struct CurveNamingTests {
 
 struct CurveSummaryTests {
     @Test func presetsReadPlainly() {
-        #expect(CurveSummary.shape(FanCurvePresets.balanced) == "S-curve, 70–100 °C, 0–100 %, steepness 8")
+        #expect(CurveSummary.shape(FanCurvePresets.balanced) == "S-curve, 60–100 °C, 0–100 %, steepness 10")
         #expect(CurveSummary.shape(FanCurvePresets.performance) == "Linear, 55–90 °C, 10–100 %")
-        #expect(CurveSummary.sensors(FanCurvePresets.performance) == "CPU, average")
-        #expect(CurveSummary.response(FanCurvePresets.balanced) == "up 3 %/s, down 1 %/s")
-        #expect(CurveSummary.smoothing(FanCurvePresets.balanced) == "6 s")
-        #expect(CurveSummary.sensors(FanCurvePresets.balanced) == "All sensors, hottest")
+        #expect(CurveSummary.sensors(FanCurvePresets.performance) == "CPU, GPU, hottest group")
+        #expect(CurveSummary.response(FanCurvePresets.balanced) == "up 4 %/s, down 1 %/s")
+        #expect(CurveSummary.smoothing(FanCurvePresets.balanced) == "5 s")
+        #expect(CurveSummary.sensors(FanCurvePresets.silent) == "All sensors, hottest sensor")
         let points = FanCurveSpec(name: "p", sensors: ["Tp*", "Tg*"], weights: ["Tp*": 1], points: [.init(40, .percent(0)), .init(90, .maximum)])
         #expect(CurveSummary.shape(points) == "2 points")
         #expect(CurveSummary.sensors(points) == "CPU, GPU, average")
         var weighted = points
-        weighted.weights = ["Tp*": 2, "Tg*": 1]
+        weighted.weights = ["Tp*": 2, "Tg*": 1] // written by hand
         #expect(CurveSummary.sensors(weighted) == "CPU, GPU, weighted average")
         #expect(CurveSummary.hysteresis(points) == "None")
         #expect(CurveSummary.response(points) == "up immediately, down immediately")
@@ -59,6 +59,21 @@ struct CurveSummaryTests {
 
 @MainActor
 struct CurvesPaneStoreTests {
+    @Test func editAndResetAPreset() async throws {
+        let store = await PulseStore.preview(samples: 2)
+        var edited = FanCurvePresets.balanced
+        edited.hysteresisCelsius = 5
+        #expect(await store.save(edited, activate: false))
+        let entry = try #require(store.curveEntries.first { $0.spec.name == "balanced" })
+        #expect(entry.builtin && entry.modified)
+        #expect(entry.spec == edited)
+
+        #expect(await store.reset(preset: "balanced"))
+        let original = try #require(store.curveEntries.first { $0.spec.name == "balanced" })
+        #expect(original.spec == FanCurvePresets.balanced && !original.modified)
+        #expect(store.activeProfile == "balanced", "a reset never leaves the profile")
+    }
+
     @Test func duplicateCreateRenameDelete() async {
         let store = await PulseStore.preview(samples: 2)
         #expect(store.canEditCurves)
@@ -68,9 +83,10 @@ struct CurvesPaneStoreTests {
         #expect(store.curveEntries.first { $0.spec.name == "balanced-copy" }?.spec.label == "Balanced copy")
         #expect(await store.duplicate(FanCurvePresets.balanced) == "balanced-copy-2")
 
-        let created = await store.createCurve()
-        #expect(created == "custom")
-        #expect(await store.createCurve() == "custom-2")
+        let spec = CurveAssistant(range: FanSpeedRange(minimumRPM: 1000, maximumRPM: 4900)).draft.spec
+        #expect(await store.createCurve(spec, label: "Custom") == "custom")
+        #expect(await store.createCurve(spec, label: "Custom") == "custom-2")
+        #expect(await store.createCurve(spec, label: "  ") == nil, "a curve needs a name")
 
         #expect(await store.rename(curve: "custom", to: "Late night"))
         let renamed = store.curveEntries.first { $0.spec.name == "custom" }
